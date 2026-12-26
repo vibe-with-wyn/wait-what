@@ -25,7 +25,7 @@ I built **WaitWhat** so I can stay updated on recent topics, stacks, skills, and
 
 ## Stack (boring and $0 on purpose)
 
-React, Tailwind CSS, Radix UI, Phosphor Icons, Cloudflare Workers, Cloudflare D1 (SQLite), Cron Triggers, WebCrypto Web Push, and Gemini 2.5 Flash free tier.
+React, Tailwind CSS, Radix UI, Phosphor Icons, Cloudflare Workers, Cloudflare D1 (SQLite), Cron Triggers, WebCrypto Web Push, and Gemini 3.8 Flash free tier.
 
 ## Setup & Deployment
 
