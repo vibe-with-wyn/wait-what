@@ -1,0 +1,19 @@
+# Copy this file to .dev.vars for local development.
+# In production, set these using: npx wrangler secret put <KEY>
+
+# Personal PIN to unlock WaitWhat (change this before deploying!)
+APP_PIN=1234
+
+# Random secret used to sign 30-day device session tokens
+SESSION_SECRET=replace-with-a-long-random-hex-string
+
+# Free Gemini API key from https://aistudio.google.com/apikey
+GEMINI_API_KEY=
+
+# Web Push VAPID keys (run: npm run generate:vapid)
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+VAPID_SUBJECT=mailto:waitwhat@localhost
+
+# Shared secret for optional GitHub Actions last30days-skill ingest
+INGEST_SECRET=replace-with-a-random-ingest-secret

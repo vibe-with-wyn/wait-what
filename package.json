@@ -1,0 +1,41 @@
+{
+  "name": "waitwhat",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal $0-tier PWA tracking Agent Skills, agentic techniques, emerging terms, and IT debates without AI slop.",
+  "scripts": {
+    "dev": "vite build && wrangler dev --port 8787",
+    "dev:ui": "vite",
+    "dev:worker": "wrangler dev --port 8787",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.worker.json",
+    "db:migrate:local": "wrangler d1 migrations apply waitwhat-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply waitwhat-db --remote",
+    "deploy": "vite build && wrangler deploy",
+    "generate:icons": "node scripts/generate-icons.mjs",
+    "generate:vapid": "node scripts/generate-vapid.mjs"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "^2.0.0",
+    "@phosphor-icons/react": "^2.1.10",
+    "@radix-ui/react-dialog": "^1.1.15",
+    "@radix-ui/react-switch": "^1.2.6",
+    "@radix-ui/react-tabs": "^1.1.13",
+    "@radix-ui/react-toast": "^1.2.15",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tailwindcss": "^4.2.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0"
+  }
+}

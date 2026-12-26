@@ -1,0 +1,83 @@
+name: Daily last30days-skill Ingest
+
+on:
+  schedule:
+    # 08:20 AM UTC+8 (00:20 UTC), 10 minutes before WaitWhat's daily push
+    - cron: '20 0 * * *'
+  workflow_dispatch:
+
+jobs:
+  collect-and-ingest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone mvanhorn/last30days-skill
+        run: |
+          git clone --depth 1 https://github.com/mvanhorn/last30days-skill.git last30days
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run last30days-skill and POST signals to WaitWhat
+        env:
+          WAITWHAT_URL: ${{ secrets.WAITWHAT_URL }}
+          WAITWHAT_INGEST_SECRET: ${{ secrets.WAITWHAT_INGEST_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.request
+          from pathlib import Path
+
+          topics = [
+            "agent skills SKILL.md",
+            "coding agents harness engineering",
+            "MCP server vs CLI",
+            "AI agent context engineering"
+          ]
+
+          signals = []
+          script = Path("last30days/scripts/last30days.py")
+
+          if script.exists():
+            for topic in topics:
+              try:
+                proc = subprocess.run(
+                  ["python3", str(script), topic, "--emit=json", "--quick"],
+                  capture_output=True, text=True, timeout=90
+                )
+                if proc.returncode == 0 and proc.stdout.strip().startswith("{"):
+                  payload = json.loads(proc.stdout)
+                  for source_key in ("reddit", "hackernews", "github", "web", "items"):
+                    entries = payload.get(source_key, [])
+                    if isinstance(entries, list):
+                      for entry in entries[:8]:
+                        url = entry.get("url") or entry.get("permalink")
+                        title = entry.get("title") or entry.get("name")
+                        if url and title:
+                          signals.append({
+                            "url": url,
+                            "title": title[:240],
+                            "snippet": (entry.get("summary") or entry.get("selftext") or entry.get("description") or "")[:400],
+                            "platform": f"last30days:{source_key}",
+                            "score": int(entry.get("score") or entry.get("points") or entry.get("stars") or 50),
+                          })
+              except Exception as exc:
+                print(f"Skipping topic {topic}: {exc}")
+
+          if not signals:
+            print("No last30days signals extracted in this run.")
+            raise SystemExit(0)
+
+          base_url = os.environ["WAITWHAT_URL"].rstrip("/")
+          req = urllib.request.Request(
+            f"{base_url}/api/ingest",
+            data=json.dumps({"signals": signals, "triggerSync": True}).encode("utf-8"),
+            headers={
+              "Content-Type": "application/json",
+              "X-Ingest-Secret": os.environ["WAITWHAT_INGEST_SECRET"],
+            },
+            method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=60) as resp:
+            print("WaitWhat ingest response:", resp.status, resp.read().decode("utf-8"))
+          PY
