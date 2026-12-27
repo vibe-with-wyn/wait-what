@@ -22,7 +22,6 @@
   },
   "vars": {
     "GEMINI_MODEL": "gemini-3.5-flash-lite",
-    "VAPID_SUBJECT": "mailto:waitwhat@localhost",
     "DAILY_CRON_LABEL": "08:30 AM (UTC+8)"
   }
 }
