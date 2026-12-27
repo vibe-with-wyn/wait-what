@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "waitwhat-db",
-      "database_id": "local-waitwhat-db",
+      "database_id": "71c44697-8df8-43f4-8e2d-0d84328c772d",
       "migrations_dir": "migrations"
     }
   ],
