@@ -54,21 +54,22 @@ Cloudflare's free tier gives you an automatic HTTPS URL (required for phone Web 
    npx wrangler d1 create waitwhat-db
    ```
    Copy the returned `database_id` into `wrangler.jsonc`.
-3. Apply the schema migration to your remote D1 database:
+3. Apply all D1 migrations (`0001_init.sql` and `0002_perf_indexes.sql`) to your remote database:
    ```powershell
    npm run db:migrate:remote
    ```
-4. Generate production VAPID keys:
+4. Generate production VAPID keys (or reuse the keys generated in `.dev.vars`):
    ```powershell
    npm run generate:vapid
    ```
-5. Store your production secrets in Cloudflare (never commit `.dev.vars`):
+5. Store your 7 production secrets in Cloudflare (never commit `.dev.vars`; use `mailto:your-email@example.com` for `VAPID_SUBJECT` so Apple/iOS Push accepts it):
    ```powershell
    npx wrangler secret put APP_PIN
    npx wrangler secret put SESSION_SECRET
    npx wrangler secret put GEMINI_API_KEY
    npx wrangler secret put VAPID_PUBLIC_KEY
    npx wrangler secret put VAPID_PRIVATE_KEY
+   npx wrangler secret put VAPID_SUBJECT
    npx wrangler secret put INGEST_SECRET
    ```
 6. Build and deploy:
