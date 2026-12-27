@@ -44,7 +44,7 @@ export function TopBar({
             <div className="flex items-baseline gap-2">
               <h1 className="text-lg font-bold tracking-tight text-[var(--text-primary)]">WaitWhat</h1>
               <span className="hidden font-mono text-[11px] text-[var(--text-muted)] sm:inline">
-                agent radar / no slop
+                oh great, another new term
               </span>
             </div>
           </div>
@@ -58,7 +58,9 @@ export function TopBar({
                 className={globalSimple ? 'text-[var(--sage)]' : 'text-[var(--text-muted)]'}
                 aria-hidden="true"
               />
-              <span className={globalSimple ? 'text-[var(--sage)]' : ''}>Simple mode</span>
+              <span className={globalSimple ? 'text-[var(--sage)]' : ''}>
+                {globalSimple ? 'Plain English' : 'Confused?'}
+              </span>
               <Switch.Root
                 checked={globalSimple}
                 onCheckedChange={onGlobalSimpleChange}
@@ -81,7 +83,7 @@ export function TopBar({
                 className={syncing ? 'animate-spin text-[var(--accent)]' : 'text-[var(--accent)]'}
                 aria-hidden="true"
               />
-              <span>{syncing ? 'Syncing' : 'Sync'}</span>
+              <span>{syncing ? 'Digging...' : 'Sync'}</span>
             </button>
 
             <button
@@ -111,7 +113,7 @@ export function TopBar({
               type="search"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
-              placeholder="Filter skills, techniques, terms, or debates..."
+              placeholder="Search whatever buzzword someone just dropped in standup..."
               aria-label="Filter feed items"
               className="h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-9 pr-8 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none transition-colors"
             />

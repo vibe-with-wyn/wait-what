@@ -97,7 +97,7 @@ export function SettingsSheet({
                   Settings & Alerts
                 </Dialog.Title>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Push notifications, watched topics, schedule, and theme.
+                  Decide when this app is allowed to bother you.
                 </p>
               </div>
               <Dialog.Close asChild>
@@ -126,7 +126,7 @@ export function SettingsSheet({
                     <h2 className="text-sm font-semibold text-[var(--text-primary)]">Push notifications</h2>
                     <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
                       This device: <strong className="text-[var(--text-primary)]">{platform.deviceLabel}</strong>.{' '}
-                      {settings?.pushDeviceCount ?? 0} device(s) subscribed.
+                      {settings?.pushDeviceCount ?? 0} device(s) signed up to be interrupted.
                     </p>
                   </div>
                 </div>
@@ -145,7 +145,7 @@ export function SettingsSheet({
                 <div className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5 text-xs leading-relaxed text-[var(--text-primary)]">
                   <p className="flex items-center gap-1.5 font-semibold text-[var(--accent)]">
                     <DeviceMobile size={15} weight="bold" aria-hidden="true" />
-                    iPhone Push requires Home Screen install
+                    Apple says you must install this first
                   </p>
                   <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[var(--text-secondary)]">
                     <li>
@@ -177,7 +177,7 @@ export function SettingsSheet({
                   className="flex h-10 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                 >
                   <PaperPlaneTilt size={15} weight="bold" aria-hidden="true" />
-                  <span>Send test push</span>
+                  <span>Ping me now</span>
                 </button>
               </div>
             </section>
@@ -200,7 +200,7 @@ export function SettingsSheet({
                     Gemini API
                   </dt>
                   <dd className="mt-0.5 font-medium text-[var(--text-primary)]">
-                    {settings?.hasGeminiKey ? 'Connected (2.5 Flash)' : 'Not set (heuristic mode)'}
+                    {settings?.hasGeminiKey ? 'Connected (2.5 Flash)' : 'Missing (raw posts only)'}
                   </dd>
                 </div>
               </dl>
@@ -228,13 +228,13 @@ export function SettingsSheet({
 
             {/* Section 3: Watchlist Topics */}
             <section className="space-y-2.5">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">Watched topics</h2>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">Topics you refuse to miss</h2>
               <form onSubmit={handleAddTopic} className="flex gap-2">
                 <input
                   type="text"
                   value={newTopic}
                   onChange={(e) => setNewTopic(e.target.value)}
-                  placeholder="Add keyword (e.g. voice agents, evals)"
+                  placeholder="Add another rabbit hole (e.g. voice agents, evals)"
                   className="h-10 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
                 />
                 <button
@@ -310,7 +310,9 @@ export function SettingsSheet({
 
             {/* Section 5: Lock Device */}
             <div className="flex items-center justify-between border-t border-[var(--border-hairline)] pt-4">
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">Session stays unlocked 30 days.</span>
+              <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                Stays unlocked 30 days because typing PINs daily is miserable.
+              </span>
               <button
                 type="button"
                 onClick={onLockDevice}

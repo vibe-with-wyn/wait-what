@@ -38,7 +38,7 @@ export function DetailSheet({
     try {
       await navigator.clipboard.writeText(cmd);
       setCopied(true);
-      onNotify('Copied command to clipboard.');
+      onNotify('Copied. Go pretend you knew this all along.');
       setTimeout(() => setCopied(false), 1800);
     } catch {
       onNotify('Copy failed. Highlight the command to copy.');
@@ -98,12 +98,12 @@ export function DetailSheet({
                   />
                   <div>
                     <p className="text-xs font-semibold text-[var(--text-primary)]">
-                      {isSimple ? 'Simple explanation active' : 'Confused by this topic?'}
+                      {isSimple ? 'Plain English mode is on' : 'Still staring at this like "wait, what?"'}
                     </p>
                     <p className="text-[11px] text-[var(--text-secondary)]">
                       {isSimple
-                        ? 'Zero jargon mode with an everyday analogy.'
-                        : 'Flip for plain English with zero extra API wait.'}
+                        ? 'Jargon removed so your brain can take five.'
+                        : 'Flip this on for zero jargon and zero extra API wait.'}
                     </p>
                   </div>
                 </div>
@@ -258,7 +258,7 @@ export function DetailSheet({
                   ) : (
                     <>
                       <Check size={16} weight="bold" aria-hidden="true" />
-                      <span>Got it, hide this</span>
+                      <span>Got it, spare me next time</span>
                     </>
                   )}
                 </button>

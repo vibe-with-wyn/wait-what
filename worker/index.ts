@@ -77,7 +77,7 @@ async function runSyncPipeline(
 
     const pending = await getUnprocessedSignals(env.DB, 28);
     if (pending.length === 0) {
-      const note = 'Everything from the last 30 days is already up to date.';
+      const note = 'Nothing new in the last 30 days. Shocking, honestly.';
       await finishSyncRun(env.DB, runId, {
         status: 'ok',
         signalsCount: signalsCollected,
@@ -117,7 +117,7 @@ async function runSyncPipeline(
     if (created.length > 0) {
       const lead = created[0];
       const pushRes = await sendPushToAllDevices(env, {
-        title: `WaitWhat: ${created.length} new update${created.length === 1 ? '' : 's'}`,
+        title: `WaitWhat: ${created.length} new thing${created.length === 1 ? '' : 's'} you probably missed`,
         body: `${lead.title}. ${lead.sharp.headline}`.slice(0, 140),
         url: `/?item=${lead.id}`,
         tag: `waitwhat-sync-${runId}`,
@@ -182,7 +182,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   if (pathname === '/api/auth/unlock' && method === 'POST') {
     const body = await readJsonBody<{ pin?: string }>(request);
     if (!body?.pin || !verifyPin(body.pin, env)) {
-      return json({ error: 'Wrong PIN. Try again.' }, 401);
+      return json({ error: 'Wrong PIN. Nice try.' }, 401);
     }
     const { token, expiresAt } = await createSessionToken(env);
     return json(
@@ -317,8 +317,8 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 
   if (pathname === '/api/push/test' && method === 'POST') {
     const res = await sendPushToAllDevices(env, {
-      title: 'WaitWhat Test Push',
-      body: 'Alerts work. Tomorrow at 08:30 AM you will only get pinged when something is actually worth reading.',
+      title: 'WaitWhat: alerts actually work',
+      body: 'Tomorrow at 08:30 AM I will only bother you if something new is worth reading.',
       url: '/',
       tag: 'waitwhat-test',
     });

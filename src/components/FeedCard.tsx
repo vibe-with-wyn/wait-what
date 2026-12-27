@@ -59,7 +59,7 @@ export function FeedCard({
     try {
       await navigator.clipboard.writeText(item.installCmd);
       setCopied(true);
-      onNotify('Copied command to clipboard.');
+      onNotify('Copied. Go pretend you knew this all along.');
       setTimeout(() => setCopied(false), 1800);
     } catch {
       onNotify('Could not copy automatically. Select the text manually.');
@@ -109,7 +109,7 @@ export function FeedCard({
             aria-hidden="true"
           />
           <span className={isSimple ? 'text-[var(--sage)]' : 'text-[var(--text-secondary)]'}>
-            {isSimple ? 'Simple' : 'Confused?'}
+            {isSimple ? 'Plain English' : 'Confused?'}
           </span>
           <Switch.Root
             checked={isSimple}
@@ -133,7 +133,7 @@ export function FeedCard({
         </button>
       </h2>
 
-      {/* Content switches instantaneously between Sharp (/humanizer sarcastic) and Simple (Calm Sage) */}
+      {/* Content switches instantaneously between humanized news and plain-English Simple Mode */}
       {isSimple ? (
         <div className="mt-3 space-y-3 rounded-lg border border-[var(--sage-border)] bg-[var(--sage-soft)] p-4">
           <div>
@@ -225,7 +225,7 @@ export function FeedCard({
             {item.status === 'known' ? (
               <>
                 <ArrowCounterClockwise size={15} weight="bold" aria-hidden="true" />
-                <span>Restore</span>
+                <span>Bring back</span>
               </>
             ) : (
               <>

@@ -27,21 +27,21 @@ const STARTER_ITEMS: NewFeedItemInput[] = [
     category: 'skill',
     title: 'last30days-skill (Social Signal Research)',
     sharp: {
-      headline: 'Pulls actual human threads instead of SEO blog farms.',
+      headline: 'Collects Reddit, Hacker News, GitHub, YouTube, and X discussions from the past 30 days.',
       summary:
-        'An open-source agent skill that scrapes Reddit, Hacker News, GitHub, YouTube, and X from the last 30 days, then ranks results by real engagement instead of whoever bought the best backlinks.',
-      hype: 'Everyone calls it a full replacement for Google Search.',
+        'An open-source agent skill by Matt Van Horn that searches developer forums and social threads from the last 30 days, ranking results by upvotes, comments, and engagement instead of standard SEO rankings.',
+      hype: 'Promoters describe it as a replacement for traditional web search when researching new tools.',
       reality:
-        'Great for spotting what developers actually complain about right now. Still hits API limits on X and YouTube unless you bring keys, while Reddit, HN, and GitHub work free out of the box.',
+        'Reddit, Hacker News, GitHub, and Polymarket work without configuration. X and YouTube require API keys or session tokens, and it works best alongside official documentation rather than replacing it.',
       whyCare:
-        'Saves 40 minutes of manually checking five tabs whenever a new tool suddenly blows up in your feed.',
+        'Cuts down the manual work of checking multiple forums when you want recent developer feedback on a new tool.',
     },
     simple: {
       summary:
-        'It is a plug-in script that reads recent tech forums from the past month and hands you a short summary of what real people liked or hated.',
+        'A plug-in script that reads recent tech forum posts from the past month and summarizes what developers liked or ran into.',
       analogy:
-        'Instead of asking a brochure if a restaurant is good, you ask the people walking out the door over the last 30 days.',
-      tldr: 'Use it when you want honest recent chatter about a tech topic fast.',
+        'Instead of reading a restaurant brochure, you ask people who ate there during the last 30 days.',
+      tldr: 'Use it when you want recent, real-world developer feedback on a tech topic.',
     },
     tags: ['SKILL.md', 'research', 'open-source'],
     sources: [
@@ -62,21 +62,21 @@ const STARTER_ITEMS: NewFeedItemInput[] = [
     category: 'technique',
     title: 'Explicit Scratchpad & Context Compaction',
     sharp: {
-      headline: 'Stop feeding your coding agent 90,000 tokens of dead logs.',
+      headline: 'Write verified progress to a short markdown file and start a fresh thread between coding phases.',
       summary:
-        'Instead of letting a chat session bloat until the model forgets line 1, teams write verified state to a short markdown plan file and reset the thread cleanly between phases.',
-      hype: 'Longer context windows were supposed to make memory management obsolete.',
+        'Instead of keeping one long coding-agent conversation running until old logs crowd out instructions, teams save key decisions and file state into a short handoff file and reset the session for the next step.',
+      hype: 'Large 1M-token context windows led many teams to assume manual context management would become unnecessary.',
       reality:
-        'Even 1M-token models get noticeably lazier when half the window is old stack traces and failed diffs. Compacting progress into a crisp handoff file keeps accuracy high and token bills down.',
+        'Models still lose focus and make more errors when a long thread fills up with old stack traces and failed edits. Periodic compaction keeps accuracy steady and reduces token spend.',
       whyCare:
-        'Immediate quality bump on any multi-file refactor without switching models or buying another wrapper.',
+        'Improves reliability on multi-file refactors without changing models or adding extra frameworks.',
     },
     simple: {
       summary:
-        'Every time an AI finishes one big step, have it write a short bullet list of what is done, then start a fresh chat using only that checklist.',
+        'After an AI finishes a major step, have it write a short checklist of what changed, then start a new chat using only that checklist.',
       analogy:
-        'Cleaning your desk between tasks instead of piling five old notebooks on top of the one you are writing in.',
-      tldr: 'Shorter, cleaner chat history makes AI coding agents make far fewer silly mistakes.',
+        'Clearing old papers off your desk between tasks so you only keep the notes you still need.',
+      tldr: 'Shorter, cleaner chat history reduces mistakes during long coding tasks.',
     },
     tags: ['context', 'coding-agents', 'workflow'],
     sources: [
@@ -97,21 +97,21 @@ const STARTER_ITEMS: NewFeedItemInput[] = [
     category: 'term',
     title: 'Harness Engineering',
     sharp: {
-      headline: 'The polite new name for all the glue code that stops an LLM from wrecking your repo.',
+      headline: 'Building the tools, guardrails, and verification loops that surround an AI model.',
       summary:
-        'Harness engineering is the work around the model: tool schemas, sandbox limits, retry loops, linters, eval checks, and context routing. The model is the engine; the harness is the brakes and steering wheel.',
-      hype: 'LinkedIn already turned it into a brand-new job title.',
+        'Harness engineering covers everything outside the raw model weights: tool definitions, sandbox limits, retry logic, linters, automated tests, and context routing.',
+      hype: 'Often framed as a brand-new engineering discipline separate from standard software development.',
       reality:
-        'The buzzword is mildly pretentious, yet the point is dead right. Most big jumps in coding agent reliability lately come from better tooling and verification loops, not magic prompt wording.',
+        'Most of the work is familiar systems and tooling engineering, though the focus is justified. Recent gains in coding-agent reliability often come from better feedback loops and test checks rather than prompt tweaks.',
       whyCare:
-        'When your agent fails, fix the verification tool or file feedback loop before blaming the prompt.',
+        'When an agent fails a task, improving its test runner or tool feedback often fixes more than rewriting the prompt.',
     },
     simple: {
       summary:
-        'It means building the guardrails, tools, and automatic tests around an AI so it can actually finish work safely without going off the rails.',
+        'Building the tools, limits, and automatic checks around an AI so it can finish tasks reliably and catch its own errors.',
       analogy:
-        'A fast race car engine is useless without a steering wheel, brakes, and a dashboard telling you the speed.',
-      tldr: 'Good tools and test checks matter just as much as which AI model you pick.',
+        'A fast engine still needs brakes, steering, and gauges to be drivable.',
+      tldr: 'Good tools and automated checks matter as much as which AI model you pick.',
     },
     tags: ['terminology', 'architecture', 'agents'],
     sources: [
@@ -132,21 +132,21 @@ const STARTER_ITEMS: NewFeedItemInput[] = [
     category: 'topic',
     title: 'MCP Servers vs. Plain CLI Tools',
     sharp: {
-      headline: 'Developers are quietly asking why a JSON-RPC server replaced a 12-line bash command.',
+      headline: 'Developers are comparing structured MCP servers against standard CLI commands for coding agents.',
       summary:
-        'Teams using coding agents are split between wiring up dozens of MCP tool schemas upfront versus letting agents call lean CLI commands with --help on demand.',
-      hype: 'MCP advocates say every app needs a standardized server so any agent can connect safely with OAuth and typed schemas.',
+        'Teams building agent workflows are weighing whether to expose tools through Model Context Protocol (MCP) servers upfront or let agents call local command-line tools with --help as needed.',
+      hype: 'MCP gives agents a standard protocol with typed tool schemas and OAuth support across different apps and clients.',
       reality:
-        'Loading 60 MCP tool definitions burns thousands of tokens before you type hello. Verdict: use MCP for remote OAuth SaaS and UI-less environments; stick to fast CLIs for local dev tools.',
+        'Loading dozens of MCP tool schemas upfront consumes thousands of context tokens before work starts. Many teams use MCP for remote SaaS integrations that need OAuth, and stick with lightweight CLIs for local developer tasks.',
       whyCare:
-        'Keeps you from wasting a weekend building an MCP server when a simple script would run faster and cleaner.',
+        'Helps you pick the simpler integration path instead of building an MCP server when a small CLI script fits better.',
     },
     simple: {
       summary:
-        'Engineers are debating whether AI assistants should talk to apps through a formal new connector standard (MCP) or just run normal command-line tools like developers already do.',
+        'Engineers are deciding whether AI assistants should connect to apps through a new standard called MCP or run regular command-line tools developers already use.',
       analogy:
-        'Installing a fancy universal smart-home hub versus flipping a regular wall switch that already works.',
-      tldr: 'Use MCP for cloud accounts with logins; use simple command-line tools for local tasks.',
+        'Connecting lights through a central smart-home hub versus using the wall switch that is already wired in.',
+      tldr: 'Use MCP for cloud services with logins; use simple CLI tools for local developer tasks.',
     },
     tags: ['MCP', 'CLI', 'debate'],
     sources: [

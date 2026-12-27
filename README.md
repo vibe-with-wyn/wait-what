@@ -10,11 +10,11 @@ I built **WaitWhat** so I can stay updated on recent topics, stacks, skills, and
 
 ## What it does
 
-- **Scrapes actual developer chatter:** Pulls the last 30 days from Hacker News, GitHub, Reddit, Bluesky, and `mvanhorn/last30days-skill`.
-- **Sorts the chaos into 4 feeds:** **Skills**, **Techniques**, **Terms**, and **Hot Topics**.
-- **Translates marketing back into English:** Uses Gemini with anti-slop rules to split every trending post into **The Hype** vs. **The Reality**.
-- **Has a "Confused?" panic switch:** Flip **Simple Mode** on any card for instant plain English, a real-world analogy, and a 10-second takeaway. Zero extra API calls, works offline.
-- **Pings me so I actually notice:** Runs on a daily 08:30 AM cron and sends Web Push alerts straight to Windows, Android, and iPhone.
+- Scrapes the last 30 days of developer chatter from Hacker News, GitHub, Reddit, Bluesky, and `mvanhorn/last30days-skill`.
+- Sorts everything into four feeds: **Skills**, **Techniques**, **Terms**, and **Hot Topics**.
+- Keeps the app copy mildly sarcastic while rewriting the actual tech news with `/humanizer` rules so summaries stay plain, factual, and easy to read (no corporate fluff, no buzzword hype).
+- Gives every card a **"Confused?"** switch that flips instantly to plain English, an everyday analogy, and a 10-second takeaway. Works offline, costs zero extra API calls.
+- Runs on a daily 08:30 AM cron and pushes alerts to Windows, Android, and iPhone so I actually see what dropped.
 
 ## How it helps me
 
