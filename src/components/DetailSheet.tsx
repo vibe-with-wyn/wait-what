@@ -11,6 +11,8 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { FeedItem } from '../lib/types';
+import { HintTooltip } from './HintTooltip';
+import { ScrollPanel } from './ScrollPanel';
 
 interface DetailSheetProps {
   item: FeedItem | null;
@@ -59,10 +61,11 @@ export function DetailSheet({
         <Dialog.Overlay className="ww-overlay fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="ww-sheet fixed inset-x-0 bottom-0 z-50 max-h-[90dvh] overflow-y-auto rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border sm:p-7"
+          className="ww-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
         >
           {item && (
-            <div className="space-y-5">
+            <ScrollPanel className="max-h-[90dvh] w-full" viewportClassName="max-h-[90dvh] p-6 sm:p-7">
+              <div className="space-y-5">
               {/* Header */}
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-1.5">
@@ -76,15 +79,17 @@ export function DetailSheet({
                   </Dialog.Title>
                 </div>
 
-                <Dialog.Close asChild>
-                  <button
-                    type="button"
-                    aria-label="Close detail sheet"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <X size={18} weight="bold" aria-hidden="true" />
-                  </button>
-                </Dialog.Close>
+                <HintTooltip label="Close" shortcut="Esc" side="left">
+                  <Dialog.Close asChild>
+                    <button
+                      type="button"
+                      aria-label="Close detail sheet"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X size={18} weight="bold" aria-hidden="true" />
+                    </button>
+                  </Dialog.Close>
+                </HintTooltip>
               </div>
 
               {/* Mode toggle bar */}
@@ -181,26 +186,30 @@ export function DetailSheet({
                     Try It / Command
                   </h3>
                   <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                    <pre
-                      role="region"
-                      aria-label="Install command"
-                      tabIndex={0}
-                      className="overflow-x-auto font-mono text-xs text-[var(--text-primary)]"
-                    >
-                      <code>{item.installCmd}</code>
-                    </pre>
-                    <button
-                      type="button"
-                      onClick={() => copyCommand(item.installCmd)}
-                      className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                    >
-                      {copied ? (
-                        <Check size={14} weight="bold" className="text-[var(--sage)]" aria-hidden="true" />
-                      ) : (
-                        <Copy size={14} weight="regular" aria-hidden="true" />
-                      )}
-                      <span>{copied ? 'Copied' : 'Copy'}</span>
-                    </button>
+                    <ScrollPanel orientation="horizontal" className="min-w-0 flex-1" viewportClassName="pb-1">
+                      <pre
+                        role="region"
+                        aria-label="Install command"
+                        tabIndex={0}
+                        className="font-mono text-xs text-[var(--text-primary)]"
+                      >
+                        <code>{item.installCmd}</code>
+                      </pre>
+                    </ScrollPanel>
+                    <HintTooltip label={copied ? 'Copied!' : 'Copy command'}>
+                      <button
+                        type="button"
+                        onClick={() => copyCommand(item.installCmd)}
+                        className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                      >
+                        {copied ? (
+                          <Check size={14} weight="bold" className="text-[var(--sage)]" aria-hidden="true" />
+                        ) : (
+                          <Copy size={14} weight="regular" aria-hidden="true" />
+                        )}
+                        <span>{copied ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </HintTooltip>
                   </div>
                 </div>
               )}
@@ -263,7 +272,8 @@ export function DetailSheet({
                   )}
                 </button>
               </div>
-            </div>
+              </div>
+            </ScrollPanel>
           )}
         </Dialog.Content>
       </Dialog.Portal>

@@ -264,6 +264,7 @@ export async function listItems(
     savedOnly?: boolean;
     includeKnown?: boolean;
     query?: string;
+    sort?: 'newest' | 'popular';
     page?: number;
     pageSize?: number;
   }
@@ -301,7 +302,12 @@ export async function listItems(
   const page = Math.min(Math.max(Math.floor(opts.page ?? 1), 1), totalPages);
   const offset = (page - 1) * pageSize;
 
-  const sql = `SELECT * FROM items ${whereClause} ORDER BY is_starter ASC, created_at DESC LIMIT ? OFFSET ?`;
+  const orderBy =
+    opts.sort === 'popular'
+      ? 'engagement_score DESC, created_at DESC'
+      : 'is_starter ASC, created_at DESC';
+
+  const sql = `SELECT * FROM items ${whereClause} ORDER BY ${orderBy} LIMIT ? OFFSET ?`;
   const res = await db
     .prepare(sql)
     .bind(...binds, pageSize, offset)

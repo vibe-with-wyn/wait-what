@@ -1,4 +1,4 @@
-import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SyncResponse, SyncRun } from './types';
+import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SortMode, SyncResponse, SyncRun } from './types';
 
 const TOKEN_STORAGE_KEY = 'waitwhat-session-token';
 
@@ -82,6 +82,7 @@ export const api = {
     saved?: boolean;
     includeKnown?: boolean;
     q?: string;
+    sort?: SortMode;
     page?: number;
     pageSize?: number;
   }) => {
@@ -92,6 +93,7 @@ export const api = {
     if (params.saved) sp.set('saved', '1');
     if (params.includeKnown) sp.set('includeKnown', '1');
     if (params.q?.trim()) sp.set('q', params.q.trim());
+    if (params.sort && params.sort !== 'newest') sp.set('sort', params.sort);
     if (params.page && params.page > 1) sp.set('page', String(params.page));
     if (params.pageSize) sp.set('pageSize', String(params.pageSize));
     return apiFetch<{ items: FeedItem[]; pagination: PaginationMeta; counts: ItemCounts }>(

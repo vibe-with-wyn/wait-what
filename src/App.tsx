@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as Tooltip from '@radix-ui/react-tooltip';
 import { ArrowsClockwise, ArrowUpRight, BellRinging, Eye, EyeSlash, Tray, WarningCircle } from '@phosphor-icons/react';
 import { CategoryTabs } from './components/CategoryTabs';
 import { DetailSheet } from './components/DetailSheet';
 import { FeedCard } from './components/FeedCard';
 import { FeedSkeleton } from './components/FeedSkeleton';
+import { FeedToolbar } from './components/FeedToolbar';
 import { PaginationBar } from './components/PaginationBar';
 import { PinGate } from './components/PinGate';
+import { ScrollPanel } from './components/ScrollPanel';
+import { ScrollToTopButton } from './components/ScrollToTopButton';
 import { SettingsSheet } from './components/SettingsSheet';
 import { SplashLoader } from './components/SplashLoader';
 import { ToastStack, type ToastMessage } from './components/ToastStack';
@@ -14,9 +18,9 @@ import { useTheme } from './hooks/useTheme';
 import { api, UnauthorizedError } from './lib/api';
 import { preloadWaitWhat } from './lib/preload';
 import { detectPlatform, disableWebPush, enableWebPush } from './lib/pushClient';
-import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SyncRun, TabKey } from './lib/types';
+import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SortMode, SyncRun, TabKey } from './lib/types';
 
-const PAGE_SIZE = 6;
+const DEFAULT_PAGE_SIZE = 6;
 
 const EMPTY_COUNTS: ItemCounts = {
   all: 0,
@@ -30,7 +34,7 @@ const EMPTY_COUNTS: ItemCounts = {
 
 const EMPTY_PAGINATION: PaginationMeta = {
   page: 1,
-  pageSize: PAGE_SIZE,
+  pageSize: DEFAULT_PAGE_SIZE,
   totalItems: 0,
   totalPages: 1,
   hasNext: false,
@@ -53,6 +57,8 @@ export function App() {
   const [includeKnown, setIncludeKnown] = useState(false);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [sort, setSort] = useState<SortMode>('newest');
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [page, setPage] = useState(1);
   const [globalSimple, setGlobalSimple] = useState(false);
 
@@ -61,6 +67,7 @@ export function App() {
   const [pagination, setPagination] = useState<PaginationMeta>(EMPTY_PAGINATION);
   const [loadingFeed, setLoadingFeed] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
   const [selectedItem, setSelectedItem] = useState<FeedItem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -74,6 +81,7 @@ export function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastIdRef = useRef(1);
   const skipInitialFetchRef = useRef(false);
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
 
   const notify = useCallback((text: string) => {
     const id = toastIdRef.current++;
@@ -84,7 +92,16 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Debounce search query slightly so skeleton transitions stay smooth while typing
+  const scrollToTop = useCallback(() => {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+    } else {
+      window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+    }
+  }, []);
+
+  // Debounce search query so skeleton transitions stay smooth while typing
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(query);
@@ -98,7 +115,7 @@ export function App() {
     const startedAt = performance.now();
 
     void (async () => {
-      const boot = await preloadWaitWhat(PAGE_SIZE, (pct, stage) => {
+      const boot = await preloadWaitWhat(DEFAULT_PAGE_SIZE, (pct, stage) => {
         if (!active) return;
         setBootProgress(pct);
         setBootStage(stage);
@@ -127,7 +144,6 @@ export function App() {
 
       setAuthState(boot.authenticated ? 'unlocked' : 'locked');
 
-      // Keep the splash visible briefly so fast cached boots don't flicker harshly
       const elapsed = performance.now() - startedAt;
       const minSplashMs = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 420;
       if (elapsed < minSplashMs) {
@@ -155,8 +171,9 @@ export function App() {
           saved: activeTab === 'saved',
           includeKnown,
           q: debouncedQuery,
+          sort,
           page: targetPage,
-          pageSize: PAGE_SIZE,
+          pageSize,
         });
         setItems(res.items);
         setPagination(res.pagination);
@@ -174,7 +191,7 @@ export function App() {
         setLoadingFeed(false);
       }
     },
-    [activeTab, includeKnown, debouncedQuery, page, notify]
+    [activeTab, includeKnown, debouncedQuery, sort, pageSize, page, notify]
   );
 
   const loadSettings = useCallback(async () => {
@@ -201,6 +218,7 @@ export function App() {
   function handleTabChange(nextTab: TabKey) {
     setActiveTab(nextTab);
     setPage(1);
+    scrollToTop();
   }
 
   function handleToggleIncludeKnown() {
@@ -213,11 +231,20 @@ export function App() {
     setPage(1);
   }
 
+  function handleSortChange(nextSort: SortMode) {
+    setSort(nextSort);
+    setPage(1);
+  }
+
+  function handlePageSizeChange(nextSize: number) {
+    setPageSize(nextSize);
+    setPage(1);
+  }
+
   function handlePageChange(nextPage: number) {
     if (nextPage === page || nextPage < 1 || nextPage > pagination.totalPages) return;
     setPage(nextPage);
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+    scrollToTop();
   }
 
   async function handleUnlock(pin: string) {
@@ -345,7 +372,7 @@ export function App() {
   }
 
   return (
-    <>
+    <Tooltip.Provider delayDuration={240} skipDelayDuration={150}>
       {bootState !== 'ready' && (
         <SplashLoader
           progress={bootProgress}
@@ -362,196 +389,224 @@ export function App() {
       )}
 
       {authState === 'unlocked' && (
-        <div className="min-h-dvh pb-16">
-          <TopBar
-            query={query}
-            onQueryChange={handleQueryChange}
-            globalSimple={globalSimple}
-            onGlobalSimpleChange={setGlobalSimple}
-            syncing={syncing}
-            onSync={() => void handleSync()}
-            pushEnabled={pushEnabled}
-            geminiStatus={settings?.geminiStatus ?? 'ok'}
-            onOpenSettings={() => {
-              setSettingsOpen(true);
-              void loadSettings();
-            }}
-          />
+        <ScrollPanel
+          className="h-dvh w-full"
+          viewportRef={mainScrollRef}
+          onScroll={(top) => setShowScrollTop(top > 320)}
+        >
+          <div className="min-h-dvh pb-20">
+            <TopBar
+              query={query}
+              onQueryChange={handleQueryChange}
+              globalSimple={globalSimple}
+              onGlobalSimpleChange={setGlobalSimple}
+              syncing={syncing}
+              onSync={() => void handleSync()}
+              pushEnabled={pushEnabled}
+              geminiStatus={settings?.geminiStatus ?? 'ok'}
+              onOpenSettings={() => {
+                setSettingsOpen(true);
+                void loadSettings();
+              }}
+            />
 
-          <CategoryTabs
-            activeTab={activeTab}
-            onTabChange={handleTabChange}
-            counts={counts}
-            includeKnown={includeKnown}
-            onToggleIncludeKnown={handleToggleIncludeKnown}
-          />
+            <CategoryTabs
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              counts={counts}
+              includeKnown={includeKnown}
+              onToggleIncludeKnown={handleToggleIncludeKnown}
+            />
 
-          <main className="mx-auto max-w-4xl px-4 pt-5 sm:px-6">
-            {/* Compact status strip: Push prompt */}
-            {!pushEnabled && (platform.supportsPush || platform.needsIosHomeScreen) && (
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
-                <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
-                  <BellRinging size={17} weight="duotone" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                  <span>
-                    {platform.needsIosHomeScreen
-                      ? 'Add WaitWhat to your iPhone Home Screen so it can tap you at 08:30 AM before standup.'
-                      : 'Turn on push alerts if you actually want to notice new skills and terms at 08:30 AM.'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  className="h-9 shrink-0 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer"
-                >
-                  {platform.needsIosHomeScreen ? 'How to install' : 'Enable alerts'}
-                </button>
-              </div>
-            )}
-
-            {settings && settings.geminiStatus === 'quota_exceeded' && (
-              <div
-                role="status"
-                className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-3"
-              >
-                <div className="flex items-center gap-2.5 text-xs text-[var(--text-primary)]">
-                  <WarningCircle size={18} weight="bold" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                  <span>
-                    <strong>Gemini free quota hit.</strong> Syncs fell back to raw posts until daily reset at midnight PT
-                    ({settings.geminiCallsToday} call{settings.geminiCallsToday === 1 ? '' : 's'} today).
-                  </span>
-                </div>
-                <a
-                  href="https://aistudio.google.com/rate-limit"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--accent-border)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] transition-colors"
-                >
-                  <span>Check limits</span>
-                  <ArrowUpRight size={14} weight="bold" aria-hidden="true" />
-                </a>
-              </div>
-            )}
-
-            {settings && settings.geminiStatus === 'overloaded' && (
-              <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
-                <WarningCircle size={16} weight="bold" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                <span>Gemini servers were temporarily busy (503) on the last sync. Hit Sync again in a moment.</span>
-              </div>
-            )}
-
-            {settings && !settings.hasGeminiKey && (
-              <div className="mb-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
-                No <code>GEMINI_API_KEY</code> yet. Starter cards show full humanized + Simple Mode; drop your free
-                Gemini key into <code>.dev.vars</code> or Cloudflare Secrets so live syncs stop looking like raw RSS.
-              </div>
-            )}
-
-            {/* Mobile "Hide known" toggle + page count */}
-            {activeTab !== 'saved' && (
-              <div className="mb-3 flex items-center justify-between md:hidden">
-                <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                  {pagination.totalItems} card{pagination.totalItems === 1 ? '' : 's'}
-                  {pagination.totalPages > 1 ? ` · page ${pagination.page}/${pagination.totalPages}` : ''}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleToggleIncludeKnown}
-                  className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-secondary)]"
-                >
-                  {includeKnown ? <Eye size={14} aria-hidden="true" /> : <EyeSlash size={14} aria-hidden="true" />}
-                  <span>{includeKnown ? `Showing known (${counts.known})` : `Hide known (${counts.known})`}</span>
-                </button>
-              </div>
-            )}
-
-            {/* Feed list with modern card-matched skeleton loading */}
-            {loadingFeed ? (
-              <FeedSkeleton count={3} />
-            ) : items.length === 0 ? (
-              <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
-                <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
-                  <Tray size={22} weight="duotone" aria-hidden="true" />
-                </div>
-                <h2 className="text-base font-semibold text-[var(--text-primary)]">Surprisingly caught up</h2>
-                <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {debouncedQuery
-                    ? 'Nothing matches that. Either it is too niche or nobody invented it yet.'
-                    : activeTab === 'saved'
-                      ? 'Nothing saved yet. Bookmark cards you swear you will read this weekend.'
-                      : 'You cleared everything. Hit Sync to see what the internet invented in the last 30 days.'}
-                </p>
-                {activeTab !== 'saved' && !debouncedQuery && (
-                  <button
-                    type="button"
-                    onClick={() => void handleSync()}
-                    disabled={syncing}
-                    className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] cursor-pointer"
-                  >
-                    <ArrowsClockwise
-                      size={15}
-                      weight="bold"
-                      className={syncing ? 'animate-spin' : ''}
+            <main className="mx-auto max-w-4xl px-4 pt-5 sm:px-6">
+              {/* Compact status strip: Push prompt */}
+              {!pushEnabled && (platform.supportsPush || platform.needsIosHomeScreen) && (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
+                  <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
+                    <BellRinging
+                      size={17}
+                      weight="duotone"
+                      className="shrink-0 text-[var(--accent)]"
                       aria-hidden="true"
                     />
-                    <span>{syncing ? 'Syncing now...' : 'Sync live signals'}</span>
+                    <span>
+                      {platform.needsIosHomeScreen
+                        ? 'Add WaitWhat to your iPhone Home Screen so it can tap you at 08:30 AM before standup.'
+                        : 'Turn on push alerts if you actually want to notice new skills and terms at 08:30 AM.'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="h-9 shrink-0 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer"
+                  >
+                    {platform.needsIosHomeScreen ? 'How to install' : 'Enable alerts'}
                   </button>
-                )}
-              </section>
-            ) : (
-              <>
-                <div className="space-y-4">
-                  {items.map((item) => (
-                    <FeedCard
-                      key={item.id}
-                      item={item}
-                      globalSimple={globalSimple}
-                      onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
-                      onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
-                      onOpenDetail={setSelectedItem}
-                      onNotify={notify}
-                    />
-                  ))}
                 </div>
+              )}
 
-                <PaginationBar
-                  pagination={pagination}
-                  loading={loadingFeed}
-                  onPageChange={handlePageChange}
-                />
-              </>
-            )}
-          </main>
+              {settings && settings.geminiStatus === 'quota_exceeded' && (
+                <div
+                  role="status"
+                  className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-3"
+                >
+                  <div className="flex items-center gap-2.5 text-xs text-[var(--text-primary)]">
+                    <WarningCircle
+                      size={18}
+                      weight="bold"
+                      className="shrink-0 text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      <strong>Gemini free quota hit.</strong> Syncs fell back to raw posts until daily reset at midnight
+                      PT ({settings.geminiCallsToday} call{settings.geminiCallsToday === 1 ? '' : 's'} today).
+                    </span>
+                  </div>
+                  <a
+                    href="https://aistudio.google.com/rate-limit"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--accent-border)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] transition-colors"
+                  >
+                    <span>Check limits</span>
+                    <ArrowUpRight size={14} weight="bold" aria-hidden="true" />
+                  </a>
+                </div>
+              )}
 
-          <DetailSheet
-            item={selectedItem}
-            globalSimple={globalSimple}
-            onClose={() => setSelectedItem(null)}
-            onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
-            onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
-            onNotify={notify}
-          />
+              {settings && settings.geminiStatus === 'overloaded' && (
+                <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+                  <WarningCircle
+                    size={16}
+                    weight="bold"
+                    className="shrink-0 text-[var(--accent)]"
+                    aria-hidden="true"
+                  />
+                  <span>Gemini servers were temporarily busy (503) on the last sync. Hit Sync again in a moment.</span>
+                </div>
+              )}
 
-          <SettingsSheet
-            open={settingsOpen}
-            onOpenChange={setSettingsOpen}
-            settings={settings}
-            runs={runs}
-            platform={platform}
-            pushEnabled={pushEnabled}
-            pushBusy={pushBusy}
-            pushError={pushError}
-            onTogglePush={handleTogglePush}
-            onTestPush={handleTestPush}
-            onSaveWatchlist={handleSaveWatchlist}
-            theme={theme}
-            systemPrefersDark={systemPrefersDark}
-            onThemeChange={setTheme}
-            onLockDevice={() => void handleLockDevice()}
-          />
+              {settings && !settings.hasGeminiKey && (
+                <div className="mb-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
+                  No <code>GEMINI_API_KEY</code> yet. Starter cards show full humanized + Simple Mode; drop your free
+                  Gemini key into <code>.dev.vars</code> or Cloudflare Secrets so live syncs stop looking like raw RSS.
+                </div>
+              )}
 
-          <ToastStack toasts={toasts} onDismiss={dismissToast} />
-        </div>
+              {/* Custom Sort & Page Size toolbar (Radix Select, zero native selects) */}
+              <FeedToolbar
+                sort={sort}
+                onSortChange={handleSortChange}
+                pageSize={pageSize}
+                onPageSizeChange={handlePageSizeChange}
+                pagination={pagination}
+              />
+
+              {/* Mobile "Hide known" toggle */}
+              {activeTab !== 'saved' && (
+                <div className="mb-3 flex justify-end md:hidden">
+                  <button
+                    type="button"
+                    onClick={handleToggleIncludeKnown}
+                    className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    {includeKnown ? <Eye size={14} aria-hidden="true" /> : <EyeSlash size={14} aria-hidden="true" />}
+                    <span>{includeKnown ? `Showing known (${counts.known})` : `Hide known (${counts.known})`}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Feed list with modern card-matched skeleton loading */}
+              {loadingFeed ? (
+                <FeedSkeleton count={3} />
+              ) : items.length === 0 ? (
+                <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
+                  <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                    <Tray size={22} weight="duotone" aria-hidden="true" />
+                  </div>
+                  <h2 className="text-base font-semibold text-[var(--text-primary)]">Surprisingly caught up</h2>
+                  <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {debouncedQuery
+                      ? 'Nothing matches that. Either it is too niche or nobody invented it yet.'
+                      : activeTab === 'saved'
+                        ? 'Nothing saved yet. Bookmark cards you swear you will read this weekend.'
+                        : 'You cleared everything. Hit Sync to see what the internet invented in the last 30 days.'}
+                  </p>
+                  {activeTab !== 'saved' && !debouncedQuery && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSync()}
+                      disabled={syncing}
+                      className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] cursor-pointer"
+                    >
+                      <ArrowsClockwise
+                        size={15}
+                        weight="bold"
+                        className={syncing ? 'animate-spin' : ''}
+                        aria-hidden="true"
+                      />
+                      <span>{syncing ? 'Syncing now...' : 'Sync live signals'}</span>
+                    </button>
+                  )}
+                </section>
+              ) : (
+                <>
+                  <div className="space-y-4">
+                    {items.map((item) => (
+                      <FeedCard
+                        key={item.id}
+                        item={item}
+                        globalSimple={globalSimple}
+                        onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
+                        onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
+                        onOpenDetail={setSelectedItem}
+                        onNotify={notify}
+                      />
+                    ))}
+                  </div>
+
+                  <PaginationBar
+                    pagination={pagination}
+                    loading={loadingFeed}
+                    onPageChange={handlePageChange}
+                  />
+                </>
+              )}
+            </main>
+
+            <ScrollToTopButton visible={showScrollTop} onClick={scrollToTop} />
+
+            <DetailSheet
+              item={selectedItem}
+              globalSimple={globalSimple}
+              onClose={() => setSelectedItem(null)}
+              onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
+              onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
+              onNotify={notify}
+            />
+
+            <SettingsSheet
+              open={settingsOpen}
+              onOpenChange={setSettingsOpen}
+              settings={settings}
+              runs={runs}
+              platform={platform}
+              pushEnabled={pushEnabled}
+              pushBusy={pushBusy}
+              pushError={pushError}
+              onTogglePush={handleTogglePush}
+              onTestPush={handleTestPush}
+              onSaveWatchlist={handleSaveWatchlist}
+              theme={theme}
+              systemPrefersDark={systemPrefersDark}
+              onThemeChange={setTheme}
+              onLockDevice={() => void handleLockDevice()}
+            />
+
+            <ToastStack toasts={toasts} onDismiss={dismissToast} />
+          </div>
+        </ScrollPanel>
       )}
-    </>
+    </Tooltip.Provider>
   );
 }

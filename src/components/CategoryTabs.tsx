@@ -10,6 +10,7 @@ import {
   TerminalWindow,
 } from '@phosphor-icons/react';
 import type { ItemCounts, TabKey } from '../lib/types';
+import { HintTooltip } from './HintTooltip';
 
 interface CategoryTabsProps {
   activeTab: TabKey;
@@ -45,7 +46,7 @@ export function CategoryTabs({
         <Tabs.Root value={activeTab} onValueChange={(v) => onTabChange(v as TabKey)} className="min-w-0 flex-1">
           <Tabs.List
             aria-label="Feed categories"
-            className="flex items-center gap-1 overflow-x-auto pb-px"
+            className="ww-tabs-scroller flex items-center gap-1 pb-px"
           >
             {TAB_ITEMS.map(({ key, label, icon: Icon }) => {
               const count = counts[key] ?? 0;
@@ -64,7 +65,11 @@ export function CategoryTabs({
                   <Icon
                     size={16}
                     weight={isActive ? 'duotone' : 'regular'}
-                    className={isActive ? 'text-[var(--accent)]' : 'text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]'}
+                    className={
+                      isActive
+                        ? 'text-[var(--accent)]'
+                        : 'text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]'
+                    }
                     aria-hidden="true"
                   />
                   <span>{label}</span>
@@ -83,18 +88,23 @@ export function CategoryTabs({
         </Tabs.Root>
 
         {activeTab !== 'saved' && (
-          <button
-            type="button"
-            onClick={onToggleIncludeKnown}
-            className="hidden h-9 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:flex"
+          <HintTooltip
+            label={includeKnown ? 'Hide items you already marked Got it' : 'Show items you marked Got it'}
+            side="bottom"
           >
-            {includeKnown ? (
-              <Eye size={14} weight="regular" aria-hidden="true" />
-            ) : (
-              <EyeSlash size={14} weight="regular" aria-hidden="true" />
-            )}
-            <span>{includeKnown ? `Showing known (${counts.known})` : `Hide known (${counts.known})`}</span>
-          </button>
+            <button
+              type="button"
+              onClick={onToggleIncludeKnown}
+              className="hidden h-9 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:flex cursor-pointer"
+            >
+              {includeKnown ? (
+                <Eye size={14} weight="regular" aria-hidden="true" />
+              ) : (
+                <EyeSlash size={14} weight="regular" aria-hidden="true" />
+              )}
+              <span>{includeKnown ? `Showing known (${counts.known})` : `Hide known (${counts.known})`}</span>
+            </button>
+          </HintTooltip>
         )}
       </div>
     </div>
