@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowsClockwise, BellRinging, Eye, EyeSlash, Tray } from '@phosphor-icons/react';
+import { ArrowsClockwise, ArrowUpRight, BellRinging, Eye, EyeSlash, Tray, WarningCircle } from '@phosphor-icons/react';
 import { CategoryTabs } from './components/CategoryTabs';
 import { DetailSheet } from './components/DetailSheet';
 import { FeedCard } from './components/FeedCard';
@@ -52,13 +52,14 @@ export function App() {
 
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastIdRef = useRef(1);
 
   const notify = useCallback((text: string) => {
     const id = toastIdRef.current++;
-    setToasts((prev) => [...prev.slice(-2), { id, text }]);
+    setToasts((prev) => [...prev.filter((t) => t.text !== text).slice(-2), { id, text }]);
   }, []);
 
   const dismissToast = useCallback((id: number) => {
@@ -225,6 +226,7 @@ export function App() {
 
   async function handleTogglePush(enable: boolean) {
     setPushBusy(true);
+    setPushError(null);
     try {
       if (enable) {
         await enableWebPush(platform.deviceLabel);
@@ -237,7 +239,9 @@ export function App() {
       }
       await loadSettings();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not update push subscription.');
+      const msg = err instanceof Error ? err.message : 'Could not update push subscription.';
+      setPushError(msg);
+      notify(msg);
     } finally {
       setPushBusy(false);
     }
@@ -288,6 +292,7 @@ export function App() {
         syncing={syncing}
         onSync={() => void handleSync()}
         pushEnabled={pushEnabled}
+        geminiStatus={settings?.geminiStatus ?? 'ok'}
         onOpenSettings={() => {
           setSettingsOpen(true);
           void loadSettings();
@@ -321,6 +326,37 @@ export function App() {
             >
               {platform.needsIosHomeScreen ? 'How to install' : 'Enable alerts'}
             </button>
+          </div>
+        )}
+
+        {settings && settings.geminiStatus === 'quota_exceeded' && (
+          <div
+            role="status"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-3"
+          >
+            <div className="flex items-center gap-2.5 text-xs text-[var(--text-primary)]">
+              <WarningCircle size={18} weight="bold" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+              <span>
+                <strong>Gemini free quota hit.</strong> Syncs fell back to raw posts until daily reset at midnight PT
+                ({settings.geminiCallsToday} call{settings.geminiCallsToday === 1 ? '' : 's'} today).
+              </span>
+            </div>
+            <a
+              href="https://aistudio.google.com/rate-limit"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--accent-border)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] transition-colors"
+            >
+              <span>Check limits</span>
+              <ArrowUpRight size={14} weight="bold" aria-hidden="true" />
+            </a>
+          </div>
+        )}
+
+        {settings && settings.geminiStatus === 'overloaded' && (
+          <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+            <WarningCircle size={16} weight="bold" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+            <span>Gemini servers were temporarily busy (503) on the last sync. Hit Sync again in a moment.</span>
           </div>
         )}
 
@@ -417,6 +453,7 @@ export function App() {
         platform={platform}
         pushEnabled={pushEnabled}
         pushBusy={pushBusy}
+        pushError={pushError}
         onTogglePush={handleTogglePush}
         onTestPush={handleTestPush}
         onSaveWatchlist={handleSaveWatchlist}

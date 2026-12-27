@@ -2,6 +2,7 @@ import { api } from './api';
 
 export interface PlatformInfo {
   isIos: boolean;
+  isBrave: boolean;
   isStandalone: boolean;
   supportsPush: boolean;
   needsIosHomeScreen: boolean;
@@ -14,6 +15,8 @@ export function detectPlatform(): PlatformInfo {
     /iPad|iPhone|iPod/.test(ua) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+  const isBrave = Boolean((navigator as Navigator & { brave?: unknown }).brave);
+
   const isStandalone =
     window.matchMedia('(display-mode: standalone)').matches ||
     (navigator as Navigator & { standalone?: boolean }).standalone === true;
@@ -25,11 +28,12 @@ export function detectPlatform(): PlatformInfo {
   if (/iPhone/.test(ua)) deviceLabel = 'iPhone PWA';
   else if (/iPad/.test(ua)) deviceLabel = 'iPad PWA';
   else if (/Android/.test(ua)) deviceLabel = 'Android Phone';
-  else if (/Windows/.test(ua)) deviceLabel = 'Windows PC';
-  else if (/Mac/.test(ua)) deviceLabel = 'Mac';
+  else if (/Windows/.test(ua)) deviceLabel = isBrave ? 'Windows PC (Brave)' : 'Windows PC';
+  else if (/Mac/.test(ua)) deviceLabel = isBrave ? 'Mac (Brave)' : 'Mac';
 
   return {
     isIos,
+    isBrave,
     isStandalone,
     supportsPush,
     needsIosHomeScreen: isIos && !isStandalone,
@@ -65,12 +69,16 @@ export async function getCurrentPushSubscription(): Promise<PushSubscription | n
 }
 
 export async function enableWebPush(deviceLabel: string): Promise<{ pushDeviceCount: number }> {
-  const reg = (await registerServiceWorker()) || (await navigator.serviceWorker.ready);
-  if (!reg) throw new Error('Service Worker is unavailable in this browser.');
+  const registered = await registerServiceWorker();
+  if (!registered) throw new Error('Service Worker is unavailable in this browser.');
+
+  const reg = await navigator.serviceWorker.ready;
 
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
-    throw new Error('Notification permission was denied.');
+    throw new Error(
+      'Notifications are blocked for this site. Click the icon left of the address bar -> Site settings -> Notifications -> Allow.'
+    );
   }
 
   const { publicKey } = await api.getVapidPublicKey();
@@ -80,10 +88,26 @@ export async function enableWebPush(deviceLabel: string): Promise<{ pushDeviceCo
 
   let sub = await reg.pushManager.getSubscription();
   if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicKey),
-    });
+    try {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/push service error/i.test(msg)) {
+        const isBrave = Boolean((navigator as Navigator & { brave?: unknown }).brave);
+        if (isBrave) {
+          throw new Error(
+            'Brave blocks Web Push by default. Open brave://settings/privacy, turn on "Use Google services for push messaging", and relaunch Brave.'
+          );
+        }
+        throw new Error(
+          'Push service rejected registration. Try opening http://localhost:8787 (instead of 127.0.0.1) or check browser push privacy settings.'
+        );
+      }
+      throw err;
+    }
   }
 
   const res = await api.subscribePush(sub.toJSON(), deviceLabel);

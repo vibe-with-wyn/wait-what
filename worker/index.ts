@@ -24,6 +24,7 @@ import {
   listItems,
   listRecentSyncRuns,
   markSignalsProcessed,
+  recordGeminiHealth,
   savePushSubscription,
   setSetting,
   updateItemState,
@@ -31,7 +32,7 @@ import {
 } from './db';
 import { sendPushToAllDevices } from './push';
 import { synthesizeSignals } from './summarizer';
-import type { Env, FeedItem, RawSignalInput } from './types';
+import type { Env, FeedItem, GeminiStatus, RawSignalInput } from './types';
 
 function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
@@ -59,6 +60,7 @@ async function runSyncPipeline(
 ): Promise<{
   ok: boolean;
   mode: 'gemini' | 'heuristic';
+  geminiStatus: GeminiStatus;
   signalsCollected: number;
   itemsCreated: number;
   pushSent: number;
@@ -78,6 +80,7 @@ async function runSyncPipeline(
     const pending = await getUnprocessedSignals(env.DB, 28);
     if (pending.length === 0) {
       const note = 'Nothing new in the last 30 days. Shocking, honestly.';
+      const currentSettings = await getAppSettings(env.DB, env);
       await finishSyncRun(env.DB, runId, {
         status: 'ok',
         signalsCount: signalsCollected,
@@ -88,6 +91,7 @@ async function runSyncPipeline(
       return {
         ok: true,
         mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
+        geminiStatus: currentSettings.geminiStatus,
         signalsCollected,
         itemsCreated: 0,
         pushSent: 0,
@@ -101,6 +105,12 @@ async function runSyncPipeline(
     ]);
 
     const synth = await synthesizeSignals(pending, knownTitles, existingTitles, env);
+    await recordGeminiHealth(env.DB, {
+      status: synth.geminiStatus,
+      message: synth.geminiStatusMessage,
+      callsMade: synth.callsMade,
+    });
+
     const created: FeedItem[] = [];
 
     for (const candidate of synth.items) {
@@ -131,7 +141,7 @@ async function runSyncPipeline(
         : 'Synced live signals, but no brand-new cards beat your existing feed.';
 
     await finishSyncRun(env.DB, runId, {
-      status: 'ok',
+      status: synth.geminiStatus === 'quota_exceeded' ? 'quota_exceeded' : 'ok',
       signalsCount: signalsCollected || pending.length,
       itemsCreated: created.length,
       pushSent,
@@ -141,6 +151,7 @@ async function runSyncPipeline(
     return {
       ok: true,
       mode: synth.mode,
+      geminiStatus: synth.geminiStatus,
       signalsCollected: signalsCollected || pending.length,
       itemsCreated: created.length,
       pushSent,

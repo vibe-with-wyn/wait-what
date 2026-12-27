@@ -1,4 +1,4 @@
-import type { Env, FeedCategory, NewFeedItemInput, RawSignalRow } from './types';
+import type { Env, FeedCategory, GeminiStatus, NewFeedItemInput, RawSignalRow } from './types';
 
 export function stripEmDashes(input: string): string {
   return input
@@ -179,16 +179,30 @@ const RESPONSE_SCHEMA = {
   required: ['items'],
 };
 
+interface GeminiAttemptResult {
+  items: NewFeedItemInput[] | null;
+  modelUsed?: string;
+  status: GeminiStatus;
+  message: string;
+  callsMade: number;
+}
+
 async function runGeminiSynthesis(
   signals: RawSignalRow[],
   knownTitles: string[],
   existingTitles: string[],
   env: Env
-): Promise<NewFeedItemInput[] | null> {
+): Promise<GeminiAttemptResult> {
   const apiKey = env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
+  if (!apiKey) {
+    return { items: null, status: 'missing', message: 'GEMINI_API_KEY is not configured.', callsMade: 0 };
+  }
 
-  const model = env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+  const primaryModel = env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+  const modelChain = Array.from(
+    new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest'])
+  );
+
   const signalText = signals
     .slice(0, 26)
     .map(
@@ -210,52 +224,105 @@ async function runGeminiSynthesis(
     .filter(Boolean)
     .join('\n\n');
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: HUMANIZER_SYSTEM_PROMPT }] },
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig: {
-        temperature: 0.55,
-        responseMimeType: 'application/json',
-        responseSchema: RESPONSE_SCHEMA,
-      },
-    }),
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: HUMANIZER_SYSTEM_PROMPT }] },
+    contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+    generationConfig: {
+      temperature: 0.55,
+      responseMimeType: 'application/json',
+      responseSchema: RESPONSE_SCHEMA,
+    },
   });
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini API ${res.status}: ${errText.slice(0, 180)}`);
+  let lastError = 'Gemini request failed';
+  let sawQuota = false;
+  let sawOverloaded = false;
+  let callsMade = 0;
+
+  for (const model of modelChain) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    callsMade++;
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body,
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      const lower = errText.toLowerCase();
+      if (res.status === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
+        sawQuota = true;
+      } else if (res.status === 503 || lower.includes('high demand') || lower.includes('overloaded')) {
+        sawOverloaded = true;
+      }
+      lastError = `${model} (${res.status}): ${errText.slice(0, 140)}`;
+      if ([404, 429, 500, 503].includes(res.status)) {
+        continue;
+      }
+      return { items: null, status: 'error', message: lastError, callsMade };
+    }
+
+    const data = (await res.json()) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{ text?: string; thought?: boolean }>;
+        };
+      }>;
+    };
+
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const textPart = parts.find((p) => !p.thought && typeof p.text === 'string') ?? parts.at(-1);
+    const rawText = textPart?.text;
+    if (!rawText) continue;
+
+    const parsed = JSON.parse(rawText) as GeminiCardPayload;
+    if (!Array.isArray(parsed.items)) continue;
+
+    return {
+      modelUsed: model,
+      status: 'ok',
+      message: `${model} healthy.`,
+      callsMade,
+      items: parsed.items.map((item) =>
+        sanitizeCard({
+          slug: slugify(item.category, item.title),
+          category: item.category,
+          title: item.title,
+          sharp: item.sharp,
+          simple: item.simple,
+          tags: item.tags || [],
+          sources: item.sources || [],
+          installCmd: item.installCmd || '',
+          primaryUrl: item.primaryUrl || '',
+          sourcePlatform: item.sourcePlatform || 'Web',
+          engagementScore: item.engagementScore || 60,
+        })
+      ),
+    };
   }
 
-  const data = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-
-  const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) return null;
-
-  const parsed = JSON.parse(rawText) as GeminiCardPayload;
-  if (!Array.isArray(parsed.items)) return null;
-
-  return parsed.items.map((item) =>
-    sanitizeCard({
-      slug: slugify(item.category, item.title),
-      category: item.category,
-      title: item.title,
-      sharp: item.sharp,
-      simple: item.simple,
-      tags: item.tags || [],
-      sources: item.sources || [],
-      installCmd: item.installCmd || '',
-      primaryUrl: item.primaryUrl || '',
-      sourcePlatform: item.sourcePlatform || 'Web',
-      engagementScore: item.engagementScore || 60,
-    })
-  );
+  if (sawQuota) {
+    return {
+      items: null,
+      status: 'quota_exceeded',
+      message: 'Gemini free quota hit (429 RESOURCE_EXHAUSTED). Resets at midnight Pacific Time.',
+      callsMade,
+    };
+  }
+  if (sawOverloaded) {
+    return {
+      items: null,
+      status: 'overloaded',
+      message: 'Gemini servers were temporarily busy (503). Next sync will retry automatically.',
+      callsMade,
+    };
+  }
+  return { items: null, status: 'error', message: lastError, callsMade };
 }
 
 function classifyHeuristic(signal: RawSignalRow): FeedCategory {
@@ -331,27 +398,60 @@ export async function synthesizeSignals(
   knownTitles: string[],
   existingTitles: string[],
   env: Env
-): Promise<{ items: NewFeedItemInput[]; mode: 'gemini' | 'heuristic'; note: string }> {
+): Promise<{
+  items: NewFeedItemInput[];
+  mode: 'gemini' | 'heuristic';
+  geminiStatus: GeminiStatus;
+  geminiStatusMessage: string;
+  callsMade: number;
+  note: string;
+}> {
+  const hasKey = Boolean(env.GEMINI_API_KEY?.trim());
   if (signals.length === 0) {
-    return { items: [], mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic', note: 'No new raw signals found.' };
+    return {
+      items: [],
+      mode: hasKey ? 'gemini' : 'heuristic',
+      geminiStatus: hasKey ? 'ok' : 'missing',
+      geminiStatusMessage: hasKey ? 'Ready.' : 'GEMINI_API_KEY not configured.',
+      callsMade: 0,
+      note: 'No new raw signals found.',
+    };
   }
 
-  if (env.GEMINI_API_KEY?.trim()) {
+  if (hasKey) {
     try {
-      const generated = await runGeminiSynthesis(signals, knownTitles, existingTitles, env);
-      if (generated && generated.length > 0) {
+      const result = await runGeminiSynthesis(signals, knownTitles, existingTitles, env);
+      if (result.items && result.items.length > 0) {
         return {
-          items: generated,
+          items: result.items,
           mode: 'gemini',
-          note: `Gemini synthesized ${generated.length} cards from ${signals.length} signals.`,
+          geminiStatus: 'ok',
+          geminiStatusMessage: result.message,
+          callsMade: result.callsMade,
+          note: `${result.modelUsed} synthesized ${result.items.length} humanized cards from ${signals.length} signals.`,
         };
       }
+      const fallback = heuristicFallback(signals);
+      return {
+        items: fallback,
+        mode: 'heuristic',
+        geminiStatus: result.status,
+        geminiStatusMessage: result.message,
+        callsMade: result.callsMade,
+        note:
+          result.status === 'quota_exceeded'
+            ? 'Gemini free quota hit (429). Fell back to raw live cards until midnight PT reset.'
+            : `${result.message} Fell back to live raw cards.`,
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown Gemini error';
       const fallback = heuristicFallback(signals);
       return {
         items: fallback,
         mode: 'heuristic',
+        geminiStatus: 'error',
+        geminiStatusMessage: msg.slice(0, 140),
+        callsMade: 1,
         note: `Gemini failed (${msg.slice(0, 90)}); fell back to live heuristic cards.`,
       };
     }
@@ -361,6 +461,9 @@ export async function synthesizeSignals(
   return {
     items: fallback,
     mode: 'heuristic',
+    geminiStatus: 'missing',
+    geminiStatusMessage: 'GEMINI_API_KEY not configured.',
+    callsMade: 0,
     note: `Collected ${signals.length} live signals (add GEMINI_API_KEY for full /humanizer synthesis).`,
   };
 }

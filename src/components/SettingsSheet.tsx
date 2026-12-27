@@ -2,8 +2,10 @@ import { useState, type FormEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Switch from '@radix-ui/react-switch';
 import {
+  ArrowUpRight,
   BellRinging,
   BellSlash,
+  CheckCircle,
   Clock,
   Desktop,
   DeviceMobile,
@@ -12,8 +14,10 @@ import {
   PaperPlaneTilt,
   Plus,
   Share,
+  ShieldWarning,
   Sun,
   Trash,
+  WarningCircle,
   X,
 } from '@phosphor-icons/react';
 import type { ThemeChoice } from '../hooks/useTheme';
@@ -28,6 +32,7 @@ interface SettingsSheetProps {
   platform: PlatformInfo;
   pushEnabled: boolean;
   pushBusy: boolean;
+  pushError: string | null;
   onTogglePush: (enable: boolean) => Promise<void>;
   onTestPush: () => Promise<void>;
   onSaveWatchlist: (topics: string[]) => Promise<void>;
@@ -45,6 +50,7 @@ export function SettingsSheet({
   platform,
   pushEnabled,
   pushBusy,
+  pushError,
   onTogglePush,
   onTestPush,
   onSaveWatchlist,
@@ -160,6 +166,30 @@ export function SettingsSheet({
                 </div>
               )}
 
+              {pushError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3 text-xs leading-relaxed text-[var(--text-primary)]"
+                >
+                  <p className="font-semibold text-[var(--accent)]">Push registration failed</p>
+                  <p className="mt-0.5 text-[var(--text-secondary)]">{pushError}</p>
+                </div>
+              )}
+
+              {platform.isBrave && !pushEnabled && (
+                <div className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5 text-xs leading-relaxed text-[var(--text-primary)]">
+                  <p className="flex items-center gap-1.5 font-semibold text-[var(--accent)]">
+                    <ShieldWarning size={15} weight="bold" aria-hidden="true" />
+                    Using Brave? Flip one setting first
+                  </p>
+                  <p className="mt-1 text-[var(--text-secondary)]">
+                    Brave blocks Web Push by default (causing &ldquo;push service error&rdquo;). Open{' '}
+                    <code className="font-mono text-[11px] text-[var(--text-primary)]">brave://settings/privacy</code>,
+                    turn ON <strong>Use Google services for push messaging</strong>, and relaunch Brave.
+                  </p>
+                </div>
+              )}
+
               {!platform.supportsPush && !platform.needsIosHomeScreen && (
                 <p className="text-xs text-[var(--text-muted)]">
                   This browser context does not expose Web Push. Open WaitWhat over HTTPS (or localhost in Chrome/Edge).
@@ -182,13 +212,50 @@ export function SettingsSheet({
               </div>
             </section>
 
-            {/* Section 2: Schedule & AI Status */}
+            {/* Section 2: Schedule & AI Quota Status */}
             <section className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
-                <Clock size={15} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
-                <span>Daily Auto-Sync</span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                  <Clock size={15} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
+                  <span>Daily Auto-Sync &amp; Gemini Quota</span>
+                </div>
+                {settings?.hasGeminiKey && (
+                  <span
+                    className={[
+                      'inline-flex items-center gap-1 rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider',
+                      settings.geminiStatus === 'quota_exceeded'
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : settings.geminiStatus === 'overloaded' || settings.geminiStatus === 'error'
+                          ? 'border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                          : 'border-[var(--sage-border)] bg-[var(--sage-soft)] text-[var(--sage)]',
+                    ].join(' ')}
+                  >
+                    {settings.geminiStatus === 'quota_exceeded' ? (
+                      <>
+                        <WarningCircle size={12} weight="bold" aria-hidden="true" />
+                        <span>Quota hit (429)</span>
+                      </>
+                    ) : settings.geminiStatus === 'overloaded' ? (
+                      <>
+                        <WarningCircle size={12} weight="bold" aria-hidden="true" />
+                        <span>Busy (503)</span>
+                      </>
+                    ) : settings.geminiStatus === 'error' ? (
+                      <>
+                        <WarningCircle size={12} weight="bold" aria-hidden="true" />
+                        <span>API error</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle size={12} weight="bold" aria-hidden="true" />
+                        <span>Quota OK</span>
+                      </>
+                    )}
+                  </span>
+                )}
               </div>
-              <dl className="mt-2.5 grid grid-cols-2 gap-3 text-xs">
+
+              <dl className="mt-2.5 grid grid-cols-3 gap-3 text-xs">
                 <div>
                   <dt className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Schedule</dt>
                   <dd className="mt-0.5 font-medium text-[var(--text-primary)]">
@@ -200,10 +267,45 @@ export function SettingsSheet({
                     Gemini API
                   </dt>
                   <dd className="mt-0.5 font-medium text-[var(--text-primary)]">
-                    {settings?.hasGeminiKey ? 'Connected (2.5 Flash)' : 'Missing (raw posts only)'}
+                    {settings?.hasGeminiKey ? settings.geminiModel : 'Missing (raw posts)'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Calls today
+                  </dt>
+                  <dd className="mt-0.5 font-mono font-medium text-[var(--text-primary)]">
+                    {settings?.geminiCallsToday ?? 0}
                   </dd>
                 </div>
               </dl>
+
+              {settings?.geminiStatus === 'quota_exceeded' && (
+                <div className="mt-3 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3 text-xs leading-relaxed text-[var(--text-primary)]">
+                  <p className="font-semibold text-[var(--accent)]">Gemini free quota reached</p>
+                  <p className="mt-0.5 text-[var(--text-secondary)]">
+                    {settings.geminiStatusMessage ||
+                      'Live syncs fell back to raw posts until daily quota resets at midnight Pacific Time.'}
+                  </p>
+                  <a
+                    href="https://aistudio.google.com/rate-limit"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-2 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[var(--accent)] hover:underline"
+                  >
+                    <span>Open AI Studio rate limits</span>
+                    <ArrowUpRight size={13} weight="bold" aria-hidden="true" />
+                  </a>
+                </div>
+              )}
+
+              {(settings?.geminiStatus === 'overloaded' || settings?.geminiStatus === 'error') &&
+                settings.geminiStatusMessage && (
+                  <p className="mt-3 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-[11px] text-[var(--text-secondary)]">
+                    {settings.geminiStatusMessage}
+                  </p>
+                )}
+
               {settings?.lastSyncStatus && (
                 <p className="mt-3 border-t border-[var(--border-hairline)] pt-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
                   Last run: {settings.lastSyncStatus}
