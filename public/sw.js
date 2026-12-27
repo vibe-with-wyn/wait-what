@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'waitwhat-shell-v5';
+const SHELL_CACHE = 'waitwhat-shell-v6';
 const ASSETS_CACHE = 'waitwhat-assets-v1';
 const API_CACHE = 'waitwhat-api-v1';
 const ALLOWED_CACHES = new Set([SHELL_CACHE, ASSETS_CACHE, API_CACHE]);

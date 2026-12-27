@@ -327,22 +327,31 @@
   border-radius: inherit;
 }
 
+/* Override Radix ScrollArea's internal display:table wrapper so padded content never expands under the scrollbar */
+.ww-scroll-viewport > div {
+  display: block !important;
+  min-width: 0 !important;
+  width: 100%;
+}
+
 .ww-scrollbar {
   display: flex;
   user-select: none;
   touch-action: none;
-  padding: 3px;
+  padding: 2px;
   z-index: 30;
   transition: opacity 160ms ease, background-color 160ms ease;
 }
 
 .ww-scrollbar-y {
-  width: 10px;
+  width: 9px;
+  padding: 8px 2px;
 }
 
 .ww-scrollbar-x {
   flex-direction: column;
-  height: 10px;
+  height: 9px;
+  padding: 2px 8px;
 }
 
 .ww-scrollbar:hover {

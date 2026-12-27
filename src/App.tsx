@@ -14,6 +14,7 @@ import { CategoryTabs } from './components/CategoryTabs';
 import { FeedCard } from './components/FeedCard';
 import { FeedSkeleton } from './components/FeedSkeleton';
 import { FeedToolbar } from './components/FeedToolbar';
+import { InstallWidget } from './components/InstallWidget';
 import { PaginationBar } from './components/PaginationBar';
 import { PinGate } from './components/PinGate';
 import { ScrollPanel } from './components/ScrollPanel';
@@ -661,6 +662,7 @@ export function App() {
               )}
             </main>
 
+            <InstallWidget platform={platform} onNotify={notify} />
             <ScrollToTopButton visible={showScrollTop} onClick={scrollToTop} />
 
             <Suspense fallback={null}>

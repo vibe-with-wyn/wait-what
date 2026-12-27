@@ -101,8 +101,8 @@ export function SettingsSheet({
           aria-describedby={undefined}
           className="ww-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
         >
-          <ScrollPanel className="max-h-[90dvh] w-full" viewportClassName="max-h-[90dvh] p-6 sm:p-7">
-            <div className="space-y-6">
+          <ScrollPanel className="max-h-[90dvh] w-full" viewportClassName="max-h-[90dvh]">
+            <div className="space-y-6 p-6 pr-8 sm:p-7 sm:pr-9">
             {/* Header */}
             <div className="flex items-center justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
               <div>
