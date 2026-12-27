@@ -187,6 +187,8 @@ interface GeminiAttemptResult {
   callsMade: number;
 }
 
+const GEMINI_TIMEOUT_MS = 18000;
+
 async function runGeminiSynthesis(
   signals: RawSignalRow[],
   knownTitles: string[],
@@ -199,26 +201,28 @@ async function runGeminiSynthesis(
   }
 
   const primaryModel = env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+  // Keep fallback chain lean (max 3 models, stopping early on 429) to protect free-tier quota
   const modelChain = Array.from(
-    new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest'])
+    new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'])
   );
 
+  // Trim payload to top 18 highest-engagement signals (~35% fewer tokens, faster & higher quality)
   const signalText = signals
-    .slice(0, 26)
+    .slice(0, 18)
     .map(
       (s, i) =>
-        `[${i + 1}] (${s.platform}, score=${s.score}) ${s.title}\nURL: ${s.url}\nSnippet: ${s.snippet.slice(0, 280)}`
+        `[${i + 1}] (${s.platform}, score=${s.score}) ${s.title.slice(0, 140)}\nURL: ${s.url}\nSnippet: ${s.snippet.slice(0, 220)}`
     )
     .join('\n\n');
 
   const userPrompt = [
     knownTitles.length > 0
-      ? `ALREADY KNOWN BY USER (skip these topics):\n- ${knownTitles.slice(0, 40).join('\n- ')}`
-      : 'ALREADY KNOWN BY USER: None yet.',
-    existingTitles.length > 0
-      ? `ALREADY IN FEED (avoid repeating):\n- ${existingTitles.slice(0, 40).join('\n- ')}`
+      ? `ALREADY KNOWN BY USER (skip):\n- ${knownTitles.slice(0, 30).join('\n- ')}`
       : '',
-    `RAW SIGNALS FROM LAST 30 DAYS:\n${signalText}`,
+    existingTitles.length > 0
+      ? `ALREADY IN FEED (avoid duplicates):\n- ${existingTitles.slice(0, 30).join('\n- ')}`
+      : '',
+    `RAW SIGNALS (LAST 30 DAYS):\n${signalText}`,
     'Synthesize 4 to 6 clear, distinct, non-sarcastic cards across skills, techniques, terms, and hot IT topics. Follow all /humanizer rules and avoid em dashes.',
   ]
     .filter(Boolean)
@@ -228,7 +232,7 @@ async function runGeminiSynthesis(
     systemInstruction: { parts: [{ text: HUMANIZER_SYSTEM_PROMPT }] },
     contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
     generationConfig: {
-      temperature: 0.55,
+      temperature: 0.5,
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
     },
@@ -237,31 +241,53 @@ async function runGeminiSynthesis(
   let lastError = 'Gemini request failed';
   let sawQuota = false;
   let sawOverloaded = false;
+  let quotaRetries = 0;
   let callsMade = 0;
 
   for (const model of modelChain) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     callsMade++;
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body,
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+
+    let res: Response;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      lastError = `${model}: ${isAbort ? 'timed out after 18s' : 'network error'}`;
+      sawOverloaded = true;
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       const lower = errText.toLowerCase();
       if (res.status === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
         sawQuota = true;
-      } else if (res.status === 503 || lower.includes('high demand') || lower.includes('overloaded')) {
+        quotaRetries++;
+        lastError = `${model} (429): quota exceeded`;
+        // Try at most 1 alternate model on 429, then stop immediately to avoid wasting free RPD/RPM
+        if (quotaRetries <= 1) continue;
+        break;
+      }
+      if (res.status === 503 || lower.includes('high demand') || lower.includes('overloaded')) {
         sawOverloaded = true;
       }
       lastError = `${model} (${res.status}): ${errText.slice(0, 140)}`;
-      if ([404, 429, 500, 503].includes(res.status)) {
+      if ([404, 500, 503].includes(res.status)) {
         continue;
       }
       return { items: null, status: 'error', message: lastError, callsMade };

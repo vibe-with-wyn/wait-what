@@ -157,6 +157,11 @@
   }
 }
 
+/* Isolate card layout/style calculations so toggling Simple Mode stays snappy */
+.ww-card {
+  contain: layout style;
+}
+
 /* Custom architectural switch (crisp soft square, zero capsule fill) */
 .ww-switch-root {
   position: relative;

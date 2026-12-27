@@ -214,7 +214,10 @@ async function sha256Hex(input: string): Promise<string> {
     .join('');
 }
 
+let seededInIsolate = false;
+
 export async function ensureSeeded(db: D1Database): Promise<void> {
+  if (seededInIsolate) return;
   const countRow = await db.prepare('SELECT COUNT(*) as total FROM items').first<{ total: number }>();
   if ((countRow?.total ?? 0) === 0) {
     const now = new Date();
@@ -255,6 +258,35 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
   if (!existingWatchlist) {
     await setSetting(db, 'watchlist_topics', JSON.stringify(DEFAULT_WATCHLIST_TOPICS));
   }
+  seededInIsolate = true;
+}
+
+export async function getItemsEtagSeed(db: D1Database): Promise<string> {
+  const row = await db
+    .prepare('SELECT COUNT(*) as total, COALESCE(MAX(updated_at), "") as latest FROM items')
+    .first<{ total: number; latest: string }>();
+  return `${row?.total ?? 0}:${row?.latest ?? ''}`;
+}
+
+export async function pruneOldData(db: D1Database): Promise<void> {
+  const cutoffIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+  await Promise.all([
+    db.prepare('DELETE FROM raw_signals WHERE processed = 1 AND fetched_at < ?').bind(cutoffIso).run(),
+    db
+      .prepare(
+        'DELETE FROM sync_runs WHERE id NOT IN (SELECT id FROM sync_runs ORDER BY started_at DESC LIMIT 50)'
+      )
+      .run(),
+  ]);
+}
+
+export async function hasRunningSync(db: D1Database): Promise<boolean> {
+  const cutoffIso = new Date(Date.now() - 90 * 1000).toISOString();
+  const row = await db
+    .prepare("SELECT id FROM sync_runs WHERE status = 'running' AND started_at > ? LIMIT 1")
+    .bind(cutoffIso)
+    .first<{ id: number }>();
+  return Boolean(row?.id);
 }
 
 export async function listItems(

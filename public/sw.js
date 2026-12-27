@@ -1,4 +1,8 @@
-const CACHE_NAME = 'waitwhat-shell-v4';
+const SHELL_CACHE = 'waitwhat-shell-v5';
+const ASSETS_CACHE = 'waitwhat-assets-v1';
+const API_CACHE = 'waitwhat-api-v1';
+const ALLOWED_CACHES = new Set([SHELL_CACHE, ASSETS_CACHE, API_CACHE]);
+
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -8,10 +12,18 @@ const SHELL_ASSETS = [
   '/icons/icon-512.png',
 ];
 
+async function trimCache(cacheName, maxEntries) {
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  if (keys.length <= maxEntries) return;
+  const excess = keys.slice(0, keys.length - maxEntries);
+  await Promise.all(excess.map((req) => cache.delete(req)));
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
-      .open(CACHE_NAME)
+      .open(SHELL_CACHE)
       .then((cache) => cache.addAll(SHELL_ASSETS))
       .then(() => self.skipWaiting())
   );
@@ -22,7 +34,7 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
+        Promise.all(keys.filter((key) => !ALLOWED_CACHES.has(key)).map((key) => caches.delete(key)))
       )
       .then(() => self.clients.claim())
   );
@@ -30,37 +42,54 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
-
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache auth or mutable API calls beyond read-only items snapshot
-  if (url.pathname.startsWith('/api/')) {
-    if (url.pathname === '/api/items') {
-      event.respondWith(
-        fetch(request)
-          .then((res) => {
-            if (res.ok) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-            }
-            return res;
-          })
-          .catch(() => caches.match(request))
-      );
-    }
+  // Evict cached API snapshots whenever a mutating API call succeeds
+  if (url.pathname.startsWith('/api/') && request.method !== 'GET') {
+    event.respondWith(
+      fetch(request).then((res) => {
+        if (res.ok) {
+          caches.delete(API_CACHE).catch(() => {});
+        }
+        return res;
+      })
+    );
     return;
   }
 
-  // Network-first for HTML navigations, cache fallback for offline support
+  if (request.method !== 'GET') return;
+
+  // Read-only feed snapshots: NetworkFirst with bounded offline cache fallback
+  if (url.pathname === '/api/items') {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res.status === 200) {
+            const copy = res.clone();
+            caches
+              .open(API_CACHE)
+              .then((cache) => cache.put(request, copy))
+              .then(() => trimCache(API_CACHE, 20));
+          }
+          return res;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Never cache auth, sync, or push endpoints
+  if (url.pathname.startsWith('/api/')) return;
+
+  // HTML navigations: NetworkFirst so deployments roll out immediately, cache fallback offline
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('/', copy));
+            caches.open(SHELL_CACHE).then((cache) => cache.put('/', copy));
           }
           return res;
         })
@@ -69,14 +98,34 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static assets
+  // Hashed Vite assets & icons: CacheFirst (zero repeat Worker/Assets requests)
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches
+              .open(ASSETS_CACHE)
+              .then((cache) => cache.put(request, copy))
+              .then(() => trimCache(ASSETS_CACHE, 60));
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // Other shell files (manifest, favicon): StaleWhileRevalidate
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
           }
           return res;
         })
