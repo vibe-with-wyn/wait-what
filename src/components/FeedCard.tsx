@@ -13,6 +13,7 @@ import {
   TerminalWindow,
 } from '@phosphor-icons/react';
 import type { FeedCategory, FeedItem } from '../lib/types';
+import { HintTooltip } from './HintTooltip';
 
 interface FeedCardProps {
   item: FeedItem;
@@ -187,19 +188,21 @@ export function FeedCard({
       {item.installCmd && (
         <div className="mt-3.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2">
           <code className="truncate font-mono text-xs text-[var(--text-primary)]">{item.installCmd}</code>
-          <button
-            type="button"
-            onClick={handleCopyCmd}
-            aria-label="Copy command"
-            className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            {copied ? (
-              <Check size={14} weight="bold" className="text-[var(--sage)]" aria-hidden="true" />
-            ) : (
-              <Copy size={14} weight="regular" aria-hidden="true" />
-            )}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
-          </button>
+          <HintTooltip label={copied ? 'Copied!' : 'Copy command'}>
+            <button
+              type="button"
+              onClick={handleCopyCmd}
+              aria-label="Copy command"
+              className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              {copied ? (
+                <Check size={14} weight="bold" className="text-[var(--sage)]" aria-hidden="true" />
+              ) : (
+                <Copy size={14} weight="regular" aria-hidden="true" />
+              )}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+          </HintTooltip>
         </div>
       )}
 
@@ -235,20 +238,22 @@ export function FeedCard({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => onToggleBookmark(item.id, !item.bookmarked)}
-            aria-label={item.bookmarked ? 'Remove from saved' : 'Save card'}
-            aria-pressed={item.bookmarked}
-            className={[
-              'flex h-10 w-10 items-center justify-center rounded-lg border transition-colors cursor-pointer',
-              item.bookmarked
-                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]',
-            ].join(' ')}
-          >
-            <BookmarkSimple size={17} weight={item.bookmarked ? 'fill' : 'regular'} aria-hidden="true" />
-          </button>
+          <HintTooltip label={item.bookmarked ? 'Remove from saved' : 'Save for later'}>
+            <button
+              type="button"
+              onClick={() => onToggleBookmark(item.id, !item.bookmarked)}
+              aria-label={item.bookmarked ? 'Remove from saved' : 'Save card'}
+              aria-pressed={item.bookmarked}
+              className={[
+                'flex h-10 w-10 items-center justify-center rounded-lg border transition-colors cursor-pointer',
+                item.bookmarked
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]',
+              ].join(' ')}
+            >
+              <BookmarkSimple size={17} weight={item.bookmarked ? 'fill' : 'regular'} aria-hidden="true" />
+            </button>
+          </HintTooltip>
 
           <button
             type="button"
@@ -259,15 +264,17 @@ export function FeedCard({
           </button>
 
           {item.primaryUrl && (
-            <a
-              href={item.primaryUrl}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`Open primary source for ${item.title}`}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-            >
-              <ArrowUpRight size={17} weight="bold" aria-hidden="true" />
-            </a>
+            <HintTooltip label={`Open on ${item.sourcePlatform}`}>
+              <a
+                href={item.primaryUrl}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Open primary source for ${item.title}`}
+                className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              >
+                <ArrowUpRight size={17} weight="bold" aria-hidden="true" />
+              </a>
+            </HintTooltip>
           )}
         </div>
       </div>

@@ -1,5 +1,6 @@
 export type FeedCategory = 'skill' | 'technique' | 'term' | 'topic';
 export type TabKey = 'all' | FeedCategory | 'saved';
+export type SortMode = 'newest' | 'popular';
 
 export interface SharpContent {
   headline: string;

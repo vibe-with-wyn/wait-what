@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import * as Switch from '@radix-ui/react-switch';
 import {
   ArrowsClockwise,
@@ -9,6 +10,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { GeminiStatus } from '../lib/types';
+import { HintTooltip } from './HintTooltip';
 
 interface TopBarProps {
   query: string;
@@ -33,6 +35,25 @@ export function TopBar({
   geminiStatus,
   onOpenSettings,
 }: TopBarProps) {
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  // Press "/" anywhere outside an input to jump directly into search
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const active = document.activeElement;
+      const isEditable =
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        (active instanceof HTMLElement && active.isContentEditable);
+      if (isEditable) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   return (
     <header className="sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-4xl flex-col gap-3 px-4 py-3.5 sm:px-6">
@@ -75,47 +96,60 @@ export function TopBar({
               </Switch.Root>
             </label>
 
-            <button
-              type="button"
-              onClick={onSync}
-              disabled={syncing}
-              className="flex h-10 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] disabled:cursor-wait disabled:opacity-60"
-            >
-              <ArrowsClockwise
-                size={16}
-                weight="bold"
-                className={syncing ? 'animate-spin text-[var(--accent)]' : 'text-[var(--accent)]'}
-                aria-hidden="true"
-              />
-              <span>{syncing ? 'Digging...' : 'Sync'}</span>
-            </button>
+            <HintTooltip label="Fetch last 30 days & rewrite with Gemini" side="bottom">
+              <button
+                type="button"
+                onClick={onSync}
+                disabled={syncing}
+                className="flex h-10 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] disabled:cursor-wait disabled:opacity-60 cursor-pointer"
+              >
+                <ArrowsClockwise
+                  size={16}
+                  weight="bold"
+                  className={syncing ? 'animate-spin text-[var(--accent)]' : 'text-[var(--accent)]'}
+                  aria-hidden="true"
+                />
+                <span>{syncing ? 'Digging...' : 'Sync'}</span>
+              </button>
+            </HintTooltip>
 
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              aria-label="Open settings and push notification controls"
-              className={[
-                'relative flex h-10 items-center justify-center gap-1.5 rounded-lg border bg-[var(--bg-surface)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]',
+            <HintTooltip
+              label={
                 geminiStatus === 'quota_exceeded'
-                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[var(--accent)]'
-                  : 'w-10 border-[var(--border-hairline)]',
-              ].join(' ')}
+                  ? 'Gemini free quota reached (open Settings)'
+                  : pushEnabled
+                    ? 'Settings & Push alerts (active)'
+                    : 'Settings & Push alerts'
+              }
+              side="bottom"
             >
-              {geminiStatus === 'quota_exceeded' ? (
-                <>
-                  <WarningCircle size={16} weight="bold" aria-hidden="true" />
-                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wide">Quota</span>
-                </>
-              ) : pushEnabled ? (
-                <BellRinging size={18} weight="duotone" className="text-[var(--accent)]" aria-hidden="true" />
-              ) : (
-                <SlidersHorizontal size={18} weight="regular" aria-hidden="true" />
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Open settings and push notification controls"
+                className={[
+                  'relative flex h-10 items-center justify-center gap-1.5 rounded-lg border bg-[var(--bg-surface)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] cursor-pointer',
+                  geminiStatus === 'quota_exceeded'
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[var(--accent)]'
+                    : 'w-10 border-[var(--border-hairline)]',
+                ].join(' ')}
+              >
+                {geminiStatus === 'quota_exceeded' ? (
+                  <>
+                    <WarningCircle size={16} weight="bold" aria-hidden="true" />
+                    <span className="font-mono text-[11px] font-semibold uppercase tracking-wide">Quota</span>
+                  </>
+                ) : pushEnabled ? (
+                  <BellRinging size={18} weight="duotone" className="text-[var(--accent)]" aria-hidden="true" />
+                ) : (
+                  <SlidersHorizontal size={18} weight="regular" aria-hidden="true" />
+                )}
+              </button>
+            </HintTooltip>
           </div>
         </div>
 
-        {/* Search + mobile Simple Mode row */}
+        {/* Custom command-style search + mobile Simple Mode row */}
         <div className="flex items-center gap-2">
           <search className="relative flex-1">
             <MagnifyingGlass
@@ -124,22 +158,38 @@ export function TopBar({
               aria-hidden="true"
             />
             <input
+              ref={searchRef}
               type="search"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  if (query) onQueryChange('');
+                  else searchRef.current?.blur();
+                }
+              }}
               placeholder="Search whatever buzzword someone just dropped in standup..."
               aria-label="Filter feed items"
-              className="h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-9 pr-8 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none transition-colors"
+              className="h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-9 pr-10 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none transition-colors"
             />
-            {query && (
-              <button
-                type="button"
-                onClick={() => onQueryChange('')}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            {query ? (
+              <HintTooltip label="Clear search" shortcut="Esc" side="bottom">
+                <button
+                  type="button"
+                  onClick={() => onQueryChange('')}
+                  aria-label="Clear search"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X size={14} weight="bold" aria-hidden="true" />
+                </button>
+              </HintTooltip>
+            ) : (
+              <kbd
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] sm:inline-block"
               >
-                <X size={14} weight="bold" aria-hidden="true" />
-              </button>
+                /
+              </kbd>
             )}
           </search>
 

@@ -238,6 +238,8 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const savedOnly = url.searchParams.get('saved') === '1';
     const includeKnown = url.searchParams.get('includeKnown') === '1';
     const query = url.searchParams.get('q') || undefined;
+    const sortParam = url.searchParams.get('sort');
+    const sort = sortParam === 'popular' ? 'popular' : 'newest';
     const page = Number(url.searchParams.get('page') || 1);
     const pageSize = Number(url.searchParams.get('pageSize') || 6);
 
@@ -247,6 +249,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
         savedOnly,
         includeKnown,
         query,
+        sort,
         page: Number.isFinite(page) ? page : 1,
         pageSize: Number.isFinite(pageSize) ? pageSize : 6,
       }),

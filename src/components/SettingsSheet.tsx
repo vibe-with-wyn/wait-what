@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from 'react';
+import * as Collapsible from '@radix-ui/react-collapsible';
 import * as Dialog from '@radix-ui/react-dialog';
+import * as RadioGroup from '@radix-ui/react-radio-group';
 import * as Switch from '@radix-ui/react-switch';
 import {
   ArrowUpRight,
   BellRinging,
   BellSlash,
+  CaretDown,
   CheckCircle,
   Clock,
   Desktop,
@@ -23,6 +26,8 @@ import {
 import type { ThemeChoice } from '../hooks/useTheme';
 import type { PlatformInfo } from '../lib/pushClient';
 import type { AppSettings, SyncRun } from '../lib/types';
+import { HintTooltip } from './HintTooltip';
+import { ScrollPanel } from './ScrollPanel';
 
 interface SettingsSheetProps {
   open: boolean;
@@ -61,6 +66,7 @@ export function SettingsSheet({
 }: SettingsSheetProps) {
   const [newTopic, setNewTopic] = useState('');
   const [savingTopics, setSavingTopics] = useState(false);
+  const [runsOpen, setRunsOpen] = useState(false);
 
   const topics = settings?.watchlistTopics ?? [];
 
@@ -93,9 +99,10 @@ export function SettingsSheet({
         <Dialog.Overlay className="ww-overlay fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="ww-sheet fixed inset-x-0 bottom-0 z-50 max-h-[90dvh] overflow-y-auto rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border sm:p-7"
+          className="ww-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
         >
-          <div className="space-y-6">
+          <ScrollPanel className="max-h-[90dvh] w-full" viewportClassName="max-h-[90dvh] p-6 sm:p-7">
+            <div className="space-y-6">
             {/* Header */}
             <div className="flex items-center justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
               <div>
@@ -106,15 +113,17 @@ export function SettingsSheet({
                   Decide when this app is allowed to bother you.
                 </p>
               </div>
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  aria-label="Close settings"
-                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <X size={18} weight="bold" aria-hidden="true" />
-                </button>
-              </Dialog.Close>
+              <HintTooltip label="Close settings" shortcut="Esc" side="left">
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    aria-label="Close settings"
+                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X size={18} weight="bold" aria-hidden="true" />
+                  </button>
+                </Dialog.Close>
+              </HintTooltip>
             </div>
 
             {/* Section 1: Push Notifications */}
@@ -312,19 +321,25 @@ export function SettingsSheet({
                 </p>
               )}
               {runs.length > 0 && (
-                <details className="mt-2.5 text-xs text-[var(--text-secondary)]">
-                  <summary className="cursor-pointer font-mono text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]">
-                    Recent sync log ({runs.length})
-                  </summary>
-                  <ul className="mt-2 space-y-1.5 font-mono text-[11px]">
-                    {runs.slice(0, 4).map((run) => (
-                      <li key={run.id} className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5">
-                        <span className="text-[var(--text-primary)]">{run.source_mode}</span>: {run.items_created} new,{' '}
-                        {run.push_sent} pushed ({run.status})
-                      </li>
-                    ))}
-                  </ul>
-                </details>
+                <Collapsible.Root open={runsOpen} onOpenChange={setRunsOpen} className="mt-2.5 text-xs text-[var(--text-secondary)]">
+                  <Collapsible.Trigger className="flex w-full items-center justify-between rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer">
+                    <span>Recent sync log ({runs.length})</span>
+                    <CaretDown size={13} weight="bold" className="ww-collapsible-caret" aria-hidden="true" />
+                  </Collapsible.Trigger>
+                  <Collapsible.Content className="mt-2 space-y-1.5 font-mono text-[11px]">
+                    <ul className="space-y-1.5">
+                      {runs.slice(0, 4).map((run) => (
+                        <li
+                          key={run.id}
+                          className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5"
+                        >
+                          <span className="text-[var(--text-primary)]">{run.source_mode}</span>: {run.items_created} new,{' '}
+                          {run.push_sent} pushed ({run.status})
+                        </li>
+                      ))}
+                    </ul>
+                  </Collapsible.Content>
+                </Collapsible.Root>
               )}
             </section>
 
@@ -357,25 +372,32 @@ export function SettingsSheet({
                   >
                     <span className="font-mono text-[11px]">{topic}</span>
                     {topics.length > 1 && (
-                      <button
-                        type="button"
-                        disabled={savingTopics}
-                        onClick={() => void handleRemoveTopic(topic)}
-                        aria-label={`Remove topic ${topic}`}
-                        className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--accent)] cursor-pointer"
-                      >
-                        <Trash size={12} weight="bold" aria-hidden="true" />
-                      </button>
+                      <HintTooltip label={`Remove "${topic}"`}>
+                        <button
+                          type="button"
+                          disabled={savingTopics}
+                          onClick={() => void handleRemoveTopic(topic)}
+                          aria-label={`Remove topic ${topic}`}
+                          className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--accent)] cursor-pointer"
+                        >
+                          <Trash size={12} weight="bold" aria-hidden="true" />
+                        </button>
+                      </HintTooltip>
                     )}
                   </li>
                 ))}
               </ul>
             </section>
 
-            {/* Section 4: Appearance (3-state: System / Light / Dark) */}
+            {/* Section 4: Appearance (Radix RadioGroup: System / Light / Dark) */}
             <section className="space-y-2.5">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">Appearance</h2>
-              <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Color theme">
+              <RadioGroup.Root
+                value={theme}
+                onValueChange={(val) => onThemeChange(val as ThemeChoice)}
+                aria-label="Color theme"
+                className="grid grid-cols-3 gap-2"
+              >
                 {(
                   [
                     {
@@ -389,14 +411,11 @@ export function SettingsSheet({
                 ).map(({ value, label, icon: Icon }) => {
                   const selected = theme === value;
                   return (
-                    <button
+                    <RadioGroup.Item
                       key={value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => onThemeChange(value)}
+                      value={value}
                       className={[
-                        'flex h-11 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors cursor-pointer',
+                        'flex h-11 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors cursor-pointer outline-none',
                         selected
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                           : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
@@ -404,10 +423,10 @@ export function SettingsSheet({
                     >
                       <Icon size={15} weight={selected ? 'fill' : 'regular'} aria-hidden="true" />
                       <span className="truncate">{label}</span>
-                    </button>
+                    </RadioGroup.Item>
                   );
                 })}
-              </div>
+              </RadioGroup.Root>
             </section>
 
             {/* Section 5: Lock Device */}
@@ -424,7 +443,8 @@ export function SettingsSheet({
                 <span>Lock device</span>
               </button>
             </div>
-          </div>
+            </div>
+          </ScrollPanel>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
