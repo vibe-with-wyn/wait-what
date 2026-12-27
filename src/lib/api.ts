@@ -1,4 +1,4 @@
-import type { AppSettings, FeedItem, ItemCounts, SyncResponse, SyncRun } from './types';
+import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SyncResponse, SyncRun } from './types';
 
 const TOKEN_STORAGE_KEY = 'waitwhat-session-token';
 
@@ -77,7 +77,14 @@ export const api = {
     }
   },
 
-  getItems: (params: { category?: string; saved?: boolean; includeKnown?: boolean; q?: string }) => {
+  getItems: (params: {
+    category?: string;
+    saved?: boolean;
+    includeKnown?: boolean;
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
     const sp = new URLSearchParams();
     if (params.category && params.category !== 'all' && params.category !== 'saved') {
       sp.set('category', params.category);
@@ -85,8 +92,14 @@ export const api = {
     if (params.saved) sp.set('saved', '1');
     if (params.includeKnown) sp.set('includeKnown', '1');
     if (params.q?.trim()) sp.set('q', params.q.trim());
-    return apiFetch<{ items: FeedItem[]; counts: ItemCounts }>(`/api/items?${sp.toString()}`);
+    if (params.page && params.page > 1) sp.set('page', String(params.page));
+    if (params.pageSize) sp.set('pageSize', String(params.pageSize));
+    return apiFetch<{ items: FeedItem[]; pagination: PaginationMeta; counts: ItemCounts }>(
+      `/api/items?${sp.toString()}`
+    );
   },
+
+  getItem: (id: number) => apiFetch<{ item: FeedItem }>(`/api/items/${id}`),
 
   updateItem: (id: number, patch: { status?: 'new' | 'known'; bookmarked?: boolean }) =>
     apiFetch<{ item: FeedItem; counts: ItemCounts }>(`/api/items/${id}`, {

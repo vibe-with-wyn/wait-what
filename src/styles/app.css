@@ -215,13 +215,102 @@
   animation: wwSheetUp 190ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+/* Composite-only directional skeleton shimmer (zero main-thread repaints) */
+@keyframes wwShimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.ww-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg-subtle);
+}
+
+.ww-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--bg-hover) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: wwShimmer 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Global loading screen animated WaitWhat emblem */
+@keyframes wwDrawStroke {
+  0% {
+    stroke-dashoffset: var(--dash-len);
+    opacity: 0.35;
+  }
+  55% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes wwDotPulse {
+  0%, 40% {
+    opacity: 0.25;
+    transform: scale(0.72);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.ww-logo-w {
+  --dash-len: 105;
+  stroke-dasharray: 105;
+  stroke-dashoffset: 105;
+  animation: wwDrawStroke 1.2s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+}
+
+.ww-logo-q {
+  --dash-len: 44;
+  stroke-dasharray: 44;
+  stroke-dashoffset: 44;
+  animation: wwDrawStroke 1.2s cubic-bezier(0.22, 1, 0.36, 1) 180ms infinite alternate;
+}
+
+.ww-logo-dot {
+  transform-origin: 48.5px 43.8px;
+  animation: wwDotPulse 1.2s cubic-bezier(0.22, 1, 0.36, 1) 240ms infinite alternate;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ww-overlay[data-state="open"],
   .ww-sheet[data-state="open"],
   .ww-switch-root,
-  .ww-switch-thumb {
+  .ww-switch-thumb,
+  .ww-skeleton::after,
+  .ww-logo-w,
+  .ww-logo-q,
+  .ww-logo-dot {
     animation: none !important;
     transition: none !important;
+  }
+  .ww-logo-w,
+  .ww-logo-q {
+    stroke-dashoffset: 0;
+    opacity: 1;
   }
 }
 

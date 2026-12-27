@@ -52,6 +52,15 @@ export interface ItemCounts {
   known: number;
 }
 
+export interface PaginationMeta {
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrev: boolean;
+}
+
 export type GeminiStatus = 'ok' | 'quota_exceeded' | 'overloaded' | 'error' | 'missing';
 
 export interface AppSettings {

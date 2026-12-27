@@ -16,6 +16,7 @@ import {
   finishSyncRun,
   getAppSettings,
   getExistingTitles,
+  getItemById,
   getItemCounts,
   getKnownTitles,
   getUnprocessedSignals,
@@ -237,15 +238,30 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const savedOnly = url.searchParams.get('saved') === '1';
     const includeKnown = url.searchParams.get('includeKnown') === '1';
     const query = url.searchParams.get('q') || undefined;
+    const page = Number(url.searchParams.get('page') || 1);
+    const pageSize = Number(url.searchParams.get('pageSize') || 6);
 
-    const [items, counts] = await Promise.all([
-      listItems(env.DB, { category, savedOnly, includeKnown, query }),
+    const [result, counts] = await Promise.all([
+      listItems(env.DB, {
+        category,
+        savedOnly,
+        includeKnown,
+        query,
+        page: Number.isFinite(page) ? page : 1,
+        pageSize: Number.isFinite(pageSize) ? pageSize : 6,
+      }),
       getItemCounts(env.DB),
     ]);
-    return json({ items, counts });
+    return json({ items: result.items, pagination: result.pagination, counts });
   }
 
   const itemMatch = pathname.match(/^\/api\/items\/(\d+)$/);
+  if (itemMatch && method === 'GET') {
+    const item = await getItemById(env.DB, Number(itemMatch[1]));
+    if (!item) return json({ error: 'Card not found.' }, 404);
+    return json({ item });
+  }
+
   if (itemMatch && method === 'PATCH') {
     const id = Number(itemMatch[1]);
     const body = await readJsonBody<{ status?: 'new' | 'known'; bookmarked?: boolean }>(request);

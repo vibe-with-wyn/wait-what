@@ -3,20 +3,20 @@ import { ArrowsClockwise, ArrowUpRight, BellRinging, Eye, EyeSlash, Tray, Warnin
 import { CategoryTabs } from './components/CategoryTabs';
 import { DetailSheet } from './components/DetailSheet';
 import { FeedCard } from './components/FeedCard';
+import { FeedSkeleton } from './components/FeedSkeleton';
+import { PaginationBar } from './components/PaginationBar';
 import { PinGate } from './components/PinGate';
 import { SettingsSheet } from './components/SettingsSheet';
+import { SplashLoader } from './components/SplashLoader';
 import { ToastStack, type ToastMessage } from './components/ToastStack';
 import { TopBar } from './components/TopBar';
 import { useTheme } from './hooks/useTheme';
 import { api, UnauthorizedError } from './lib/api';
-import {
-  detectPlatform,
-  disableWebPush,
-  enableWebPush,
-  getCurrentPushSubscription,
-  registerServiceWorker,
-} from './lib/pushClient';
-import type { AppSettings, FeedItem, ItemCounts, SyncRun, TabKey } from './lib/types';
+import { preloadWaitWhat } from './lib/preload';
+import { detectPlatform, disableWebPush, enableWebPush } from './lib/pushClient';
+import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SyncRun, TabKey } from './lib/types';
+
+const PAGE_SIZE = 6;
 
 const EMPTY_COUNTS: ItemCounts = {
   all: 0,
@@ -28,9 +28,23 @@ const EMPTY_COUNTS: ItemCounts = {
   known: 0,
 };
 
+const EMPTY_PAGINATION: PaginationMeta = {
+  page: 1,
+  pageSize: PAGE_SIZE,
+  totalItems: 0,
+  totalPages: 1,
+  hasNext: false,
+  hasPrev: false,
+};
+
 export function App() {
   const { theme, setTheme, systemPrefersDark } = useTheme();
   const platform = useMemo(() => detectPlatform(), []);
+
+  // Global preloading splash screen state
+  const [bootState, setBootState] = useState<'loading' | 'exiting' | 'ready'>('loading');
+  const [bootProgress, setBootProgress] = useState(10);
+  const [bootStage, setBootStage] = useState('Warming up WaitWhat...');
 
   const [authState, setAuthState] = useState<'checking' | 'locked' | 'unlocked'>('checking');
   const [usingDefaultPin, setUsingDefaultPin] = useState(false);
@@ -38,10 +52,13 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('all');
   const [includeKnown, setIncludeKnown] = useState(false);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [page, setPage] = useState(1);
   const [globalSimple, setGlobalSimple] = useState(false);
 
   const [items, setItems] = useState<FeedItem[]>([]);
   const [counts, setCounts] = useState<ItemCounts>(EMPTY_COUNTS);
+  const [pagination, setPagination] = useState<PaginationMeta>(EMPTY_PAGINATION);
   const [loadingFeed, setLoadingFeed] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
@@ -56,6 +73,7 @@ export function App() {
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastIdRef = useRef(1);
+  const skipInitialFetchRef = useRef(false);
 
   const notify = useCallback((text: string) => {
     const id = toastIdRef.current++;
@@ -66,70 +84,98 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Register Service Worker & detect existing Push subscription
+  // Debounce search query slightly so skeleton transitions stay smooth while typing
   useEffect(() => {
-    let active = true;
-    void (async () => {
-      await registerServiceWorker();
-      const sub = await getCurrentPushSubscription();
-      if (active) setPushEnabled(Boolean(sub));
-    })();
-    return () => {
-      active = false;
-    };
-  }, []);
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [query]);
 
-  // Verify PIN session on startup
+  // Global boot sequence: preload fonts, icons, manifest, SW, session, and initial feed
   useEffect(() => {
     let active = true;
+    const startedAt = performance.now();
+
     void (async () => {
-      try {
-        const res = await api.checkSession();
+      const boot = await preloadWaitWhat(PAGE_SIZE, (pct, stage) => {
         if (!active) return;
-        setUsingDefaultPin(res.usingDefaultPin);
-        setAuthState(res.authenticated ? 'unlocked' : 'locked');
-      } catch {
-        if (active) setAuthState('locked');
+        setBootProgress(pct);
+        setBootStage(stage);
+      });
+      if (!active) return;
+
+      setUsingDefaultPin(boot.usingDefaultPin);
+      setPushEnabled(boot.pushEnabled);
+
+      if (boot.initialFeed) {
+        setItems(boot.initialFeed.items);
+        setPagination(boot.initialFeed.pagination);
+        setCounts(boot.initialFeed.counts);
+        skipInitialFetchRef.current = true;
       }
+      if (boot.initialSettings) {
+        setSettings(boot.initialSettings.settings);
+        setRuns(boot.initialSettings.runs);
+      }
+      if (boot.deepLinkedItem) {
+        setSelectedItem(boot.deepLinkedItem);
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('item');
+        window.history.replaceState({}, '', cleanUrl.toString());
+      }
+
+      setAuthState(boot.authenticated ? 'unlocked' : 'locked');
+
+      // Keep the splash visible briefly so fast cached boots don't flicker harshly
+      const elapsed = performance.now() - startedAt;
+      const minSplashMs = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 420;
+      if (elapsed < minSplashMs) {
+        await new Promise((r) => setTimeout(r, minSplashMs - elapsed));
+      }
+      if (!active) return;
+
+      setBootState('exiting');
+      setTimeout(() => {
+        if (active) setBootState('ready');
+      }, 210);
     })();
+
     return () => {
       active = false;
     };
   }, []);
 
-  const loadFeed = useCallback(async () => {
-    setLoadingFeed(true);
-    try {
-      const res = await api.getItems({
-        category: activeTab,
-        saved: activeTab === 'saved',
-        includeKnown,
-        q: query,
-      });
-      setItems(res.items);
-      setCounts(res.counts);
-
-      // Deep-link support from push notifications: /?item=<id>
-      const urlItem = new URLSearchParams(window.location.search).get('item');
-      if (urlItem) {
-        const match = res.items.find((it) => String(it.id) === urlItem);
-        if (match) {
-          setSelectedItem(match);
-          const cleanUrl = new URL(window.location.href);
-          cleanUrl.searchParams.delete('item');
-          window.history.replaceState({}, '', cleanUrl.toString());
+  const loadFeed = useCallback(
+    async (targetPage = page) => {
+      setLoadingFeed(true);
+      try {
+        const res = await api.getItems({
+          category: activeTab,
+          saved: activeTab === 'saved',
+          includeKnown,
+          q: debouncedQuery,
+          page: targetPage,
+          pageSize: PAGE_SIZE,
+        });
+        setItems(res.items);
+        setPagination(res.pagination);
+        setCounts(res.counts);
+        if (res.pagination.page !== targetPage) {
+          setPage(res.pagination.page);
         }
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          setAuthState('locked');
+        } else {
+          notify(err instanceof Error ? err.message : 'Failed to load feed.');
+        }
+      } finally {
+        setLoadingFeed(false);
       }
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        setAuthState('locked');
-      } else {
-        notify(err instanceof Error ? err.message : 'Failed to load feed.');
-      }
-    } finally {
-      setLoadingFeed(false);
-    }
-  }, [activeTab, includeKnown, query, notify]);
+    },
+    [activeTab, includeKnown, debouncedQuery, page, notify]
+  );
 
   const loadSettings = useCallback(async () => {
     try {
@@ -145,17 +191,40 @@ export function App() {
 
   useEffect(() => {
     if (authState !== 'unlocked') return;
-    void loadFeed();
-  }, [authState, loadFeed]);
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false;
+      return;
+    }
+    void loadFeed(page);
+  }, [authState, loadFeed, page]);
 
-  useEffect(() => {
-    if (authState !== 'unlocked') return;
-    void loadSettings();
-  }, [authState, loadSettings]);
+  function handleTabChange(nextTab: TabKey) {
+    setActiveTab(nextTab);
+    setPage(1);
+  }
+
+  function handleToggleIncludeKnown() {
+    setIncludeKnown((v) => !v);
+    setPage(1);
+  }
+
+  function handleQueryChange(nextQuery: string) {
+    setQuery(nextQuery);
+    setPage(1);
+  }
+
+  function handlePageChange(nextPage: number) {
+    if (nextPage === page || nextPage < 1 || nextPage > pagination.totalPages) return;
+    setPage(nextPage);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+  }
 
   async function handleUnlock(pin: string) {
     await api.unlock(pin);
+    setPage(1);
     setAuthState('unlocked');
+    void loadSettings();
     notify('You are in. Unlocked for 30 days.');
   }
 
@@ -172,7 +241,8 @@ export function App() {
     try {
       const res = await api.syncNow();
       notify(res.note || `Sync finished: ${res.itemsCreated} new card(s).`);
-      await Promise.all([loadFeed(), loadSettings()]);
+      setPage(1);
+      await Promise.all([loadFeed(1), loadSettings()]);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         setAuthState('locked');
@@ -188,13 +258,18 @@ export function App() {
     try {
       const res = await api.updateItem(id, { status });
       setCounts(res.counts);
-      setItems((prev) => {
-        if (status === 'known' && !includeKnown && activeTab !== 'saved') {
-          return prev.filter((it) => it.id !== id);
-        }
-        return prev.map((it) => (it.id === id ? res.item : it));
-      });
       if (selectedItem?.id === id) setSelectedItem(res.item);
+
+      const removingFromPage = status === 'known' && !includeKnown && activeTab !== 'saved';
+      if (removingFromPage) {
+        const remainingOnPage = items.filter((it) => it.id !== id).length;
+        const nextPage = remainingOnPage === 0 && page > 1 ? page - 1 : page;
+        if (nextPage !== page) setPage(nextPage);
+        else void loadFeed(page);
+      } else {
+        setItems((prev) => prev.map((it) => (it.id === id ? res.item : it)));
+      }
+
       notify(
         status === 'known'
           ? 'Hidden. WaitWhat will stop lecturing you about this.'
@@ -210,13 +285,17 @@ export function App() {
     try {
       const res = await api.updateItem(id, { bookmarked: next });
       setCounts(res.counts);
-      setItems((prev) => {
-        if (!next && activeTab === 'saved') {
-          return prev.filter((it) => it.id !== id);
-        }
-        return prev.map((it) => (it.id === id ? res.item : it));
-      });
       if (selectedItem?.id === id) setSelectedItem(res.item);
+
+      if (!next && activeTab === 'saved') {
+        const remainingOnPage = items.filter((it) => it.id !== id).length;
+        const nextPage = remainingOnPage === 0 && page > 1 ? page - 1 : page;
+        if (nextPage !== page) setPage(nextPage);
+        else void loadFeed(page);
+      } else {
+        setItems((prev) => prev.map((it) => (it.id === id ? res.item : it)));
+      }
+
       notify(next ? 'Saved for "later" (we both know what that means).' : 'Removed from saved.');
     } catch (err) {
       if (err instanceof UnauthorizedError) setAuthState('locked');
@@ -265,205 +344,214 @@ export function App() {
     notify('Updated watched topics.');
   }
 
-  if (authState === 'checking') {
-    return (
-      <main className="min-h-dvh flex items-center justify-center">
-        <p className="font-mono text-xs text-[var(--text-muted)]">Checking if you belong here...</p>
-      </main>
-    );
-  }
-
-  if (authState === 'locked') {
-    return (
-      <>
-        <PinGate usingDefaultPin={usingDefaultPin} onUnlock={handleUnlock} />
-        <ToastStack toasts={toasts} onDismiss={dismissToast} />
-      </>
-    );
-  }
-
   return (
-    <div className="min-h-dvh pb-16">
-      <TopBar
-        query={query}
-        onQueryChange={setQuery}
-        globalSimple={globalSimple}
-        onGlobalSimpleChange={setGlobalSimple}
-        syncing={syncing}
-        onSync={() => void handleSync()}
-        pushEnabled={pushEnabled}
-        geminiStatus={settings?.geminiStatus ?? 'ok'}
-        onOpenSettings={() => {
-          setSettingsOpen(true);
-          void loadSettings();
-        }}
-      />
+    <>
+      {bootState !== 'ready' && (
+        <SplashLoader
+          progress={bootProgress}
+          stage={bootStage}
+          exiting={bootState === 'exiting'}
+        />
+      )}
 
-      <CategoryTabs
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        counts={counts}
-        includeKnown={includeKnown}
-        onToggleIncludeKnown={() => setIncludeKnown((v) => !v)}
-      />
+      {authState === 'locked' && (
+        <>
+          <PinGate usingDefaultPin={usingDefaultPin} onUnlock={handleUnlock} />
+          <ToastStack toasts={toasts} onDismiss={dismissToast} />
+        </>
+      )}
 
-      <main className="mx-auto max-w-4xl px-4 pt-5 sm:px-6">
-        {/* Compact status strip: Push prompt or Heuristic notice */}
-        {!pushEnabled && (platform.supportsPush || platform.needsIosHomeScreen) && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
-            <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
-              <BellRinging size={17} weight="duotone" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-              <span>
-                {platform.needsIosHomeScreen
-                  ? 'Add WaitWhat to your iPhone Home Screen so it can tap you at 08:30 AM before standup.'
-                  : 'Turn on push alerts if you actually want to notice new skills and terms at 08:30 AM.'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="h-9 shrink-0 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer"
-            >
-              {platform.needsIosHomeScreen ? 'How to install' : 'Enable alerts'}
-            </button>
-          </div>
-        )}
+      {authState === 'unlocked' && (
+        <div className="min-h-dvh pb-16">
+          <TopBar
+            query={query}
+            onQueryChange={handleQueryChange}
+            globalSimple={globalSimple}
+            onGlobalSimpleChange={setGlobalSimple}
+            syncing={syncing}
+            onSync={() => void handleSync()}
+            pushEnabled={pushEnabled}
+            geminiStatus={settings?.geminiStatus ?? 'ok'}
+            onOpenSettings={() => {
+              setSettingsOpen(true);
+              void loadSettings();
+            }}
+          />
 
-        {settings && settings.geminiStatus === 'quota_exceeded' && (
-          <div
-            role="status"
-            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-3"
-          >
-            <div className="flex items-center gap-2.5 text-xs text-[var(--text-primary)]">
-              <WarningCircle size={18} weight="bold" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-              <span>
-                <strong>Gemini free quota hit.</strong> Syncs fell back to raw posts until daily reset at midnight PT
-                ({settings.geminiCallsToday} call{settings.geminiCallsToday === 1 ? '' : 's'} today).
-              </span>
-            </div>
-            <a
-              href="https://aistudio.google.com/rate-limit"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--accent-border)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] transition-colors"
-            >
-              <span>Check limits</span>
-              <ArrowUpRight size={14} weight="bold" aria-hidden="true" />
-            </a>
-          </div>
-        )}
+          <CategoryTabs
+            activeTab={activeTab}
+            onTabChange={handleTabChange}
+            counts={counts}
+            includeKnown={includeKnown}
+            onToggleIncludeKnown={handleToggleIncludeKnown}
+          />
 
-        {settings && settings.geminiStatus === 'overloaded' && (
-          <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
-            <WarningCircle size={16} weight="bold" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-            <span>Gemini servers were temporarily busy (503) on the last sync. Hit Sync again in a moment.</span>
-          </div>
-        )}
-
-        {settings && !settings.hasGeminiKey && (
-          <div className="mb-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
-            No <code>GEMINI_API_KEY</code> yet. Starter cards show full humanized + Simple Mode; drop your free Gemini
-            key into <code>.dev.vars</code> or Cloudflare Secrets so live syncs stop looking like raw RSS.
-          </div>
-        )}
-
-        {/* Mobile "Hide known" toggle */}
-        {activeTab !== 'saved' && (
-          <div className="mb-3 flex items-center justify-between md:hidden">
-            <span className="font-mono text-[11px] text-[var(--text-muted)]">
-              {items.length} card{items.length === 1 ? '' : 's'}
-            </span>
-            <button
-              type="button"
-              onClick={() => setIncludeKnown((v) => !v)}
-              className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-secondary)]"
-            >
-              {includeKnown ? <Eye size={14} aria-hidden="true" /> : <EyeSlash size={14} aria-hidden="true" />}
-              <span>{includeKnown ? `Showing known (${counts.known})` : `Hide known (${counts.known})`}</span>
-            </button>
-          </div>
-        )}
-
-        {/* Feed list */}
-        {loadingFeed && items.length === 0 ? (
-          <div className="space-y-4">
-            {[0, 1, 2].map((n) => (
-              <div
-                key={n}
-                className="h-44 animate-pulse rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
-              />
-            ))}
-          </div>
-        ) : items.length === 0 ? (
-          <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
-            <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
-              <Tray size={22} weight="duotone" aria-hidden="true" />
-            </div>
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">Surprisingly caught up</h2>
-            <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[var(--text-secondary)]">
-              {query
-                ? 'Nothing matches that. Either it is too niche or nobody invented it yet.'
-                : activeTab === 'saved'
-                  ? 'Nothing saved yet. Bookmark cards you swear you will read this weekend.'
-                  : 'You cleared everything. Hit Sync to see what the internet invented in the last 30 days.'}
-            </p>
-            {activeTab !== 'saved' && !query && (
-              <button
-                type="button"
-                onClick={() => void handleSync()}
-                disabled={syncing}
-                className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] cursor-pointer"
-              >
-                <ArrowsClockwise size={15} weight="bold" className={syncing ? 'animate-spin' : ''} aria-hidden="true" />
-                <span>{syncing ? 'Syncing now...' : 'Sync live signals'}</span>
-              </button>
+          <main className="mx-auto max-w-4xl px-4 pt-5 sm:px-6">
+            {/* Compact status strip: Push prompt */}
+            {!pushEnabled && (platform.supportsPush || platform.needsIosHomeScreen) && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
+                <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
+                  <BellRinging size={17} weight="duotone" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  <span>
+                    {platform.needsIosHomeScreen
+                      ? 'Add WaitWhat to your iPhone Home Screen so it can tap you at 08:30 AM before standup.'
+                      : 'Turn on push alerts if you actually want to notice new skills and terms at 08:30 AM.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="h-9 shrink-0 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer"
+                >
+                  {platform.needsIosHomeScreen ? 'How to install' : 'Enable alerts'}
+                </button>
+              </div>
             )}
-          </section>
-        ) : (
-          <div className="space-y-4">
-            {items.map((item) => (
-              <FeedCard
-                key={item.id}
-                item={item}
-                globalSimple={globalSimple}
-                onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
-                onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
-                onOpenDetail={setSelectedItem}
-                onNotify={notify}
-              />
-            ))}
-          </div>
-        )}
-      </main>
 
-      <DetailSheet
-        item={selectedItem}
-        globalSimple={globalSimple}
-        onClose={() => setSelectedItem(null)}
-        onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
-        onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
-        onNotify={notify}
-      />
+            {settings && settings.geminiStatus === 'quota_exceeded' && (
+              <div
+                role="status"
+                className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-3"
+              >
+                <div className="flex items-center gap-2.5 text-xs text-[var(--text-primary)]">
+                  <WarningCircle size={18} weight="bold" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  <span>
+                    <strong>Gemini free quota hit.</strong> Syncs fell back to raw posts until daily reset at midnight PT
+                    ({settings.geminiCallsToday} call{settings.geminiCallsToday === 1 ? '' : 's'} today).
+                  </span>
+                </div>
+                <a
+                  href="https://aistudio.google.com/rate-limit"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--accent-border)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] transition-colors"
+                >
+                  <span>Check limits</span>
+                  <ArrowUpRight size={14} weight="bold" aria-hidden="true" />
+                </a>
+              </div>
+            )}
 
-      <SettingsSheet
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        settings={settings}
-        runs={runs}
-        platform={platform}
-        pushEnabled={pushEnabled}
-        pushBusy={pushBusy}
-        pushError={pushError}
-        onTogglePush={handleTogglePush}
-        onTestPush={handleTestPush}
-        onSaveWatchlist={handleSaveWatchlist}
-        theme={theme}
-        systemPrefersDark={systemPrefersDark}
-        onThemeChange={setTheme}
-        onLockDevice={() => void handleLockDevice()}
-      />
+            {settings && settings.geminiStatus === 'overloaded' && (
+              <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+                <WarningCircle size={16} weight="bold" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <span>Gemini servers were temporarily busy (503) on the last sync. Hit Sync again in a moment.</span>
+              </div>
+            )}
 
-      <ToastStack toasts={toasts} onDismiss={dismissToast} />
-    </div>
+            {settings && !settings.hasGeminiKey && (
+              <div className="mb-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
+                No <code>GEMINI_API_KEY</code> yet. Starter cards show full humanized + Simple Mode; drop your free
+                Gemini key into <code>.dev.vars</code> or Cloudflare Secrets so live syncs stop looking like raw RSS.
+              </div>
+            )}
+
+            {/* Mobile "Hide known" toggle + page count */}
+            {activeTab !== 'saved' && (
+              <div className="mb-3 flex items-center justify-between md:hidden">
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                  {pagination.totalItems} card{pagination.totalItems === 1 ? '' : 's'}
+                  {pagination.totalPages > 1 ? ` · page ${pagination.page}/${pagination.totalPages}` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleToggleIncludeKnown}
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-secondary)]"
+                >
+                  {includeKnown ? <Eye size={14} aria-hidden="true" /> : <EyeSlash size={14} aria-hidden="true" />}
+                  <span>{includeKnown ? `Showing known (${counts.known})` : `Hide known (${counts.known})`}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Feed list with modern card-matched skeleton loading */}
+            {loadingFeed ? (
+              <FeedSkeleton count={3} />
+            ) : items.length === 0 ? (
+              <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
+                <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                  <Tray size={22} weight="duotone" aria-hidden="true" />
+                </div>
+                <h2 className="text-base font-semibold text-[var(--text-primary)]">Surprisingly caught up</h2>
+                <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {debouncedQuery
+                    ? 'Nothing matches that. Either it is too niche or nobody invented it yet.'
+                    : activeTab === 'saved'
+                      ? 'Nothing saved yet. Bookmark cards you swear you will read this weekend.'
+                      : 'You cleared everything. Hit Sync to see what the internet invented in the last 30 days.'}
+                </p>
+                {activeTab !== 'saved' && !debouncedQuery && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSync()}
+                    disabled={syncing}
+                    className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] cursor-pointer"
+                  >
+                    <ArrowsClockwise
+                      size={15}
+                      weight="bold"
+                      className={syncing ? 'animate-spin' : ''}
+                      aria-hidden="true"
+                    />
+                    <span>{syncing ? 'Syncing now...' : 'Sync live signals'}</span>
+                  </button>
+                )}
+              </section>
+            ) : (
+              <>
+                <div className="space-y-4">
+                  {items.map((item) => (
+                    <FeedCard
+                      key={item.id}
+                      item={item}
+                      globalSimple={globalSimple}
+                      onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
+                      onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
+                      onOpenDetail={setSelectedItem}
+                      onNotify={notify}
+                    />
+                  ))}
+                </div>
+
+                <PaginationBar
+                  pagination={pagination}
+                  loading={loadingFeed}
+                  onPageChange={handlePageChange}
+                />
+              </>
+            )}
+          </main>
+
+          <DetailSheet
+            item={selectedItem}
+            globalSimple={globalSimple}
+            onClose={() => setSelectedItem(null)}
+            onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
+            onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
+            onNotify={notify}
+          />
+
+          <SettingsSheet
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            settings={settings}
+            runs={runs}
+            platform={platform}
+            pushEnabled={pushEnabled}
+            pushBusy={pushBusy}
+            pushError={pushError}
+            onTogglePush={handleTogglePush}
+            onTestPush={handleTestPush}
+            onSaveWatchlist={handleSaveWatchlist}
+            theme={theme}
+            systemPrefersDark={systemPrefersDark}
+            onThemeChange={setTheme}
+            onLockDevice={() => void handleLockDevice()}
+          />
+
+          <ToastStack toasts={toasts} onDismiss={dismissToast} />
+        </div>
+      )}
+    </>
   );
 }
