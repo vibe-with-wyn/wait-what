@@ -19,7 +19,7 @@ export function PinGate({ usingDefaultPin, onUnlock }: PinGateProps) {
     try {
       await onUnlock(pin.trim());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Wrong PIN. Try again.');
+      setError(err instanceof Error ? err.message : 'Nope. Try the PIN you actually set.');
       setPin('');
     } finally {
       setSubmitting(false);
@@ -40,7 +40,7 @@ export function PinGate({ usingDefaultPin, onUnlock }: PinGateProps) {
             <h1 id="pin-title" className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
               WaitWhat
             </h1>
-            <p className="text-xs text-[var(--text-secondary)]">Personal tech radar. Unlock once per device.</p>
+            <p className="text-xs text-[var(--text-secondary)]">Your personal tech radar. Prove it is actually you.</p>
           </div>
         </div>
 
@@ -57,7 +57,7 @@ export function PinGate({ usingDefaultPin, onUnlock }: PinGateProps) {
               autoFocus
               value={pin}
               onChange={(e) => setPin(e.target.value)}
-              placeholder="Enter PIN"
+              placeholder="PIN goes here"
               className="h-12 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 font-mono text-base tracking-[0.22em] text-[var(--text-primary)] placeholder:tracking-normal placeholder:font-sans placeholder:text-sm placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none transition-colors"
             />
           </div>
@@ -73,15 +73,15 @@ export function PinGate({ usingDefaultPin, onUnlock }: PinGateProps) {
             disabled={submitting || !pin.trim()}
             className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-semibold text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <span>{submitting ? 'Checking...' : 'Unlock'}</span>
+            <span>{submitting ? 'Judging your PIN...' : 'Let me in'}</span>
             <ArrowRight size={16} weight="bold" aria-hidden="true" />
           </button>
         </form>
 
         {usingDefaultPin && (
           <p className="mt-5 border-t border-[var(--border-hairline)] pt-4 font-mono text-[11px] leading-relaxed text-[var(--text-muted)]">
-            Local dev default PIN: <strong className="text-[var(--text-primary)]">1234</strong>. Change{' '}
-            <code>APP_PIN</code> in <code>.dev.vars</code> before deploying.
+            Local default PIN is <strong className="text-[var(--text-primary)]">1234</strong>. Probably change{' '}
+            <code>APP_PIN</code> in <code>.dev.vars</code> before strangers find it.
           </p>
         )}
       </section>

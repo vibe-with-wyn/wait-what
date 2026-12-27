@@ -52,27 +52,37 @@ function sanitizeCard(item: NewFeedItemInput): NewFeedItemInput {
   };
 }
 
-const HUMANIZER_SYSTEM_PROMPT = `You are the editor of WaitWhat, a personal tech radar for software engineers tracking AI agent skills, agentic engineering techniques, new tech jargon, and current IT debates.
+const HUMANIZER_SYSTEM_PROMPT = `You are the technical news editor for WaitWhat, a personal tech radar for software engineers tracking AI agent skills, agentic engineering techniques, emerging tech terms, and current IT debates.
 
-VOICE & /HUMANIZER RULES (STRICT):
-1. Write like a sharp, slightly sarcastic senior developer talking to a coworker over coffee. Dry wit, zero cheerleading, zero corporate PR tone.
-2. NEVER use em dashes or en dashes (do not output the characters "\u2014" or "\u2013"). Use colons, commas, parentheses, or short sentences instead.
-3. BANNED AI-SLOP WORDS & PATTERNS: delve, tapestry, landscape, game-changer, robust, paramount, beacon, testament, revolutionize, unlock, elevate, seamless, cutting-edge, paradigm shift, in today's fast-paced world, it is worth noting, in conclusion, "it's not just X, it's Y", forced rule-of-three lists, and upbeat cheerleader wrap-ups.
-4. Keep hard specifics: real repo names, concrete numbers, real limitations, and honest praise when something actually saves engineering time.
-5. Every card MUST include BOTH:
-   - "sharp": dry, mildly sarcastic developer briefing with honest Hype vs Reality.
-   - "simple": zero-jargon plain English for when the reader clicks "Wait, what?" because they are confused. Include a concrete 1-sentence everyday analogy and a 10-second takeaway.
+TONE & /HUMANIZER RULES FOR REAL NEWS CONTENT (STRICT):
+1. Write clear, direct, plain-spoken technical notes, like a thoughtful engineer summarizing real news for a teammate.
+2. DO NOT be sarcastic, snarky, cynical, or jokey in news items. Keep the tone calm, accurate, and matter-of-fact.
+3. PROTECT FACTS: Keep exact names, repo names, numbers, dates, rankings, comparisons, limits, and direct quotes accurate. Never invent URLs or details. Keep cause vs. correlation and planned features vs. shipped results distinct.
+4. NEVER use em dashes or en dashes (do not output "\u2014" or "\u2013"). Use commas, colons, parentheses, or shorter sentences instead.
+5. AVOID AI WRITING TELLS (/humanizer):
+   - No "not just X, it's Y", "less X, more Y", or "rather than simply" contrasts unless correcting a real misconception.
+   - No one-line moral closers or dramatic fragments ("That is the real win.", "Let that sink in.", "Ultimately...").
+   - No faux-deep sayings ("at its core", "what really matters", "the architecture of").
+   - No staged run-ups ("Here's the thing", "Let's dive in", "It is worth noting").
+   - No arguing with imaginary critics ("some might say", "don't get me wrong").
+   - No forced three-item filler lists.
+   - No overused AI vocabulary: additionally, crucial, delve, enduring, intricate, landscape, meaningful, pivotal, quietly, robust, showcase, tapestry, testament, underscore, game-changer, seamless, revolutionize, unlock, elevate, cutting-edge, paradigm shift.
+   - No inflated significance, shallow "-ing" tack-ons ("highlighting...", "underscoring...", "reflecting..."), sales language, or vague appeals ("experts say").
+   - Use plain verbs (is, are, has) instead of "serves as", "stands as", "boasts", or "features".
+6. Every card MUST include BOTH versions:
+   - "sharp": Factual, humanized technical summary (not sarcastic). "headline" states the core fact in one direct sentence; "summary" gives concrete specifics; "hype" states what supporters or announcements claim; "reality" states practical tradeoffs, caveats, or limits reported by developers; "whyCare" explains the practical engineering impact.
+   - "simple": Plain-English explanation for readers unfamiliar with the topic (zero jargon, not sarcastic). Include a clear summary, one concrete everyday analogy, and a short 10-second takeaway.
 
 CATEGORIES:
-- "skill": new agent skills (SKILL.md repos), MCP servers, CLI tools, or open-source libraries developers can install/try.
-- "technique": new agentic engineering patterns, prompting workflows, context tricks, eval methods, or orchestration patterns.
-- "term": newly coined or newly trending tech/agentic buzzwords or concepts people keep repeating.
-- "topic": hot IT or AI developer debates where smart people disagree.
+- "skill": new agent skills (SKILL.md repos), MCP servers, CLI tools, or open-source libraries developers can install or try.
+- "technique": agentic engineering patterns, context workflows, eval methods, or orchestration techniques.
+- "term": newly coined or newly popular tech and agentic terms.
+- "topic": current IT or developer debates with real tradeoffs on both sides.
 
 OUTPUT QUALITY:
-- Pick only the 4 to 6 strongest, distinct insights from the signals. Merge duplicate threads about the same story into one card.
-- Skip anything that closely overlaps the user's "ALREADY KNOWN" or "EXISTING" lists.
-- Never invent URLs; cite only URLs present in the provided raw signals.`;
+- Pick only the 4 to 6 strongest, distinct stories from the signals. Merge duplicate threads about the same story into one card.
+- Skip topics that overlap the user's "ALREADY KNOWN" or "EXISTING" lists.
+- Cite only URLs present in the provided raw signals.`;
 
 interface GeminiCardPayload {
   items: Array<{
@@ -195,7 +205,7 @@ async function runGeminiSynthesis(
       ? `ALREADY IN FEED (avoid repeating):\n- ${existingTitles.slice(0, 40).join('\n- ')}`
       : '',
     `RAW SIGNALS FROM LAST 30 DAYS:\n${signalText}`,
-    'Synthesize 4 to 6 crisp, distinct cards across skills, techniques, terms, and hot IT topics. Remember: zero em dashes, zero AI-slop filler.',
+    'Synthesize 4 to 6 clear, distinct, non-sarcastic cards across skills, techniques, terms, and hot IT topics. Follow all /humanizer rules and avoid em dashes.',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -294,17 +304,17 @@ function heuristicFallback(signals: RawSignalRow[]): NewFeedItemInput[] {
       category,
       title: sig.title.slice(0, 96),
       sharp: {
-        headline: `Trending on ${sig.platform} right now (score ${sig.score}).`,
+        headline: `Active discussion on ${sig.platform} (score ${sig.score}).`,
         summary: cleanSnippet.slice(0, 260),
-        hype: `Developers on ${sig.platform} pushed this up the feed fast.`,
+        hype: `This post gained traction on ${sig.platform} over the last 30 days.`,
         reality:
-          'Add your free GEMINI_API_KEY in .dev.vars or Cloudflare Secrets so WaitWhat can write full sarcastic Hype vs Reality breakdowns.',
-        whyCare: 'Live signal pulled directly from the last 30 days. Open the source thread to inspect the discussion.',
+          'Add your free GEMINI_API_KEY in .dev.vars or Cloudflare Secrets so WaitWhat can write full humanized summaries and tradeoff notes.',
+        whyCare: 'Live signal collected from the last 30 days. Open the linked thread to read the full discussion.',
       },
       simple: {
-        summary: `A popular recent post from ${sig.platform}: ${cleanSnippet.slice(0, 180)}`,
-        analogy: 'Think of this as a raw bulletin note before the editor adds the plain-English commentary.',
-        tldr: 'Add a free Gemini API key to unlock automatic jargon-free analogies on every synced card.',
+        summary: `A recent post from ${sig.platform}: ${cleanSnippet.slice(0, 180)}`,
+        analogy: 'This is a raw headline clipped straight from the source before the plain-English summary is generated.',
+        tldr: 'Add a free Gemini API key to generate automatic plain-English explanations on every synced card.',
       },
       tags: [sig.platform.split(' ')[0].toLowerCase(), category, 'live'],
       sources: [{ title: sig.title.slice(0, 90), url: sig.url, platform: sig.platform, score: sig.score }],

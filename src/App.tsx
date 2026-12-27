@@ -155,14 +155,14 @@ export function App() {
   async function handleUnlock(pin: string) {
     await api.unlock(pin);
     setAuthState('unlocked');
-    notify('Unlocked for 30 days on this device.');
+    notify('You are in. Unlocked for 30 days.');
   }
 
   async function handleLockDevice() {
     await api.lock();
     setSettingsOpen(false);
     setAuthState('locked');
-    notify('Device locked.');
+    notify('Locked. Your secret tech radar is safe.');
   }
 
   async function handleSync() {
@@ -194,7 +194,11 @@ export function App() {
         return prev.map((it) => (it.id === id ? res.item : it));
       });
       if (selectedItem?.id === id) setSelectedItem(res.item);
-      notify(status === 'known' ? 'Marked as known. Future syncs will skip it.' : 'Restored to active feed.');
+      notify(
+        status === 'known'
+          ? 'Hidden. WaitWhat will stop lecturing you about this.'
+          : 'Back in your feed.'
+      );
     } catch (err) {
       if (err instanceof UnauthorizedError) setAuthState('locked');
       else notify('Could not update card.');
@@ -212,7 +216,7 @@ export function App() {
         return prev.map((it) => (it.id === id ? res.item : it));
       });
       if (selectedItem?.id === id) setSelectedItem(res.item);
-      notify(next ? 'Saved card.' : 'Removed from saved.');
+      notify(next ? 'Saved for "later" (we both know what that means).' : 'Removed from saved.');
     } catch (err) {
       if (err instanceof UnauthorizedError) setAuthState('locked');
       else notify('Could not update bookmark.');
@@ -225,11 +229,11 @@ export function App() {
       if (enable) {
         await enableWebPush(platform.deviceLabel);
         setPushEnabled(true);
-        notify(`Push alerts enabled on ${platform.deviceLabel}.`);
+        notify(`Push alerts are on for ${platform.deviceLabel}. No more blaming the algorithm.`);
       } else {
         await disableWebPush();
         setPushEnabled(false);
-        notify('Push alerts turned off on this device.');
+        notify('Push alerts muted here. Enjoy the peace and quiet.');
       }
       await loadSettings();
     } catch (err) {
@@ -260,7 +264,7 @@ export function App() {
   if (authState === 'checking') {
     return (
       <main className="min-h-dvh flex items-center justify-center">
-        <p className="font-mono text-xs text-[var(--text-muted)]">Checking session...</p>
+        <p className="font-mono text-xs text-[var(--text-muted)]">Checking if you belong here...</p>
       </main>
     );
   }
@@ -306,8 +310,8 @@ export function App() {
               <BellRinging size={17} weight="duotone" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
               <span>
                 {platform.needsIosHomeScreen
-                  ? 'Add WaitWhat to your iPhone Home Screen to unlock daily 08:30 AM push alerts.'
-                  : 'Turn on push alerts to get pinged at 08:30 AM whenever new skills or terms drop.'}
+                  ? 'Add WaitWhat to your iPhone Home Screen so it can tap you at 08:30 AM before standup.'
+                  : 'Turn on push alerts if you actually want to notice new skills and terms at 08:30 AM.'}
               </span>
             </div>
             <button
@@ -322,8 +326,8 @@ export function App() {
 
         {settings && !settings.hasGeminiKey && (
           <div className="mb-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
-            Running without <code>GEMINI_API_KEY</code>. Starter cards show full /humanizer + Simple Mode; add your free
-            Gemini key in <code>.dev.vars</code> or Cloudflare Secrets to rewrite live syncs.
+            No <code>GEMINI_API_KEY</code> yet. Starter cards show full humanized + Simple Mode; drop your free Gemini
+            key into <code>.dev.vars</code> or Cloudflare Secrets so live syncs stop looking like raw RSS.
           </div>
         )}
 
@@ -359,13 +363,13 @@ export function App() {
             <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
               <Tray size={22} weight="duotone" aria-hidden="true" />
             </div>
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">Nothing left to read here</h2>
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">Surprisingly caught up</h2>
             <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[var(--text-secondary)]">
               {query
-                ? 'No cards match that search query.'
+                ? 'Nothing matches that. Either it is too niche or nobody invented it yet.'
                 : activeTab === 'saved'
-                  ? 'Bookmark cards you want to revisit and they will stay queued here.'
-                  : 'You cleared the deck. Hit Sync to pull fresh threads from the last 30 days.'}
+                  ? 'Nothing saved yet. Bookmark cards you swear you will read this weekend.'
+                  : 'You cleared everything. Hit Sync to see what the internet invented in the last 30 days.'}
             </p>
             {activeTab !== 'saved' && !query && (
               <button
