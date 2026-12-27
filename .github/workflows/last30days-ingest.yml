@@ -15,7 +15,7 @@ jobs:
           git clone --depth 1 https://github.com/mvanhorn/last30days-skill.git last30days
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -28,6 +28,21 @@ jobs:
           import json, os, subprocess, urllib.request
           from pathlib import Path
 
+          base_url = (os.environ.get("WAITWHAT_URL") or "").strip().rstrip("/")
+          ingest_secret = (os.environ.get("WAITWHAT_INGEST_SECRET") or "").strip()
+          if not base_url or not ingest_secret:
+            print("Missing WAITWHAT_URL or WAITWHAT_INGEST_SECRET in GitHub Actions secrets.")
+            raise SystemExit(1)
+
+          script = Path("last30days/skills/last30days/scripts/last30days.py")
+          if not script.exists():
+            script = next(Path("last30days").rglob("last30days.py"), None)
+          if not script or not script.exists():
+            print("Could not locate last30days.py inside cloned mvanhorn/last30days-skill repo.")
+            raise SystemExit(1)
+
+          print(f"Using script: {script}")
+
           topics = [
             "agent skills SKILL.md",
             "coding agents harness engineering",
@@ -35,46 +50,88 @@ jobs:
             "AI agent context engineering"
           ]
 
+          def parse_score(entry):
+            eng = entry.get("engagement")
+            if isinstance(eng, dict):
+              total = 0
+              for k in ("points", "upvotes", "score", "likes", "stars", "comments", "replies"):
+                val = eng.get(k)
+                if isinstance(val, (int, float)):
+                  total += int(val)
+              if total > 0:
+                return total
+            elif isinstance(eng, (int, float)):
+              return int(eng)
+            for k in ("score", "points", "stars", "upvotes"):
+              val = entry.get(k)
+              if isinstance(val, (int, float)):
+                return int(val)
+            return 50
+
           signals = []
-          script = Path("last30days/scripts/last30days.py")
+          seen_urls = set()
 
-          if script.exists():
-            for topic in topics:
-              try:
-                proc = subprocess.run(
-                  ["python3", str(script), topic, "--emit=json", "--quick"],
-                  capture_output=True, text=True, timeout=90
+          for topic in topics:
+            try:
+              proc = subprocess.run(
+                ["python3", str(script), topic, "--emit=json", "--quick"],
+                capture_output=True, text=True, timeout=90
+              )
+              out = (proc.stdout or "").strip()
+              if not out.startswith("{"):
+                print(f"Topic '{topic}' returned non-JSON output (rc={proc.returncode})")
+                continue
+
+              payload = json.loads(out)
+              entries = payload.get("results")
+              if not isinstance(entries, list):
+                entries = []
+                for source_key in ("reddit", "hackernews", "github", "web", "items"):
+                  v = payload.get(source_key)
+                  if isinstance(v, list):
+                    entries.extend(v)
+
+              added = 0
+              for entry in entries[:8]:
+                if not isinstance(entry, dict):
+                  continue
+                url = (entry.get("url") or entry.get("permalink") or "").strip()
+                title = (entry.get("title") or entry.get("name") or "").strip()
+                if not url or not title or url.lower() in seen_urls:
+                  continue
+                seen_urls.add(url.lower())
+                src = entry.get("source") or "web"
+                snippet = (
+                  entry.get("summary")
+                  or entry.get("selftext")
+                  or entry.get("description")
+                  or title
                 )
-                if proc.returncode == 0 and proc.stdout.strip().startswith("{"):
-                  payload = json.loads(proc.stdout)
-                  for source_key in ("reddit", "hackernews", "github", "web", "items"):
-                    entries = payload.get(source_key, [])
-                    if isinstance(entries, list):
-                      for entry in entries[:8]:
-                        url = entry.get("url") or entry.get("permalink")
-                        title = entry.get("title") or entry.get("name")
-                        if url and title:
-                          signals.append({
-                            "url": url,
-                            "title": title[:240],
-                            "snippet": (entry.get("summary") or entry.get("selftext") or entry.get("description") or "")[:400],
-                            "platform": f"last30days:{source_key}",
-                            "score": int(entry.get("score") or entry.get("points") or entry.get("stars") or 50),
-                          })
-              except Exception as exc:
-                print(f"Skipping topic {topic}: {exc}")
+                signals.append({
+                  "url": url,
+                  "title": title[:240],
+                  "snippet": str(snippet)[:420],
+                  "platform": f"last30days:{src}",
+                  "score": parse_score(entry),
+                  "publishedAt": entry.get("published_at") or "",
+                })
+                added += 1
+              print(f"Topic '{topic}': collected {added} signal(s)")
+            except Exception as exc:
+              print(f"Skipping topic '{topic}': {exc}")
 
+          print(f"Total unique last30days signals collected: {len(signals)}")
           if not signals:
-            print("No last30days signals extracted in this run.")
+            print("No signals extracted in this run.")
             raise SystemExit(0)
 
-          base_url = os.environ["WAITWHAT_URL"].rstrip("/")
           req = urllib.request.Request(
             f"{base_url}/api/ingest",
             data=json.dumps({"signals": signals, "triggerSync": True}).encode("utf-8"),
             headers={
               "Content-Type": "application/json",
-              "X-Ingest-Secret": os.environ["WAITWHAT_INGEST_SECRET"],
+              "X-Ingest-Secret": ingest_secret,
+              "User-Agent": "WaitWhat-GitHubAction/1.0",
             },
             method="POST",
           )
