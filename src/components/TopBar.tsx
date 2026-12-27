@@ -5,8 +5,10 @@ import {
   Eyeglasses,
   MagnifyingGlass,
   SlidersHorizontal,
+  WarningCircle,
   X,
 } from '@phosphor-icons/react';
+import type { GeminiStatus } from '../lib/types';
 
 interface TopBarProps {
   query: string;
@@ -16,6 +18,7 @@ interface TopBarProps {
   syncing: boolean;
   onSync: () => void;
   pushEnabled: boolean;
+  geminiStatus: GeminiStatus;
   onOpenSettings: () => void;
 }
 
@@ -27,6 +30,7 @@ export function TopBar({
   syncing,
   onSync,
   pushEnabled,
+  geminiStatus,
   onOpenSettings,
 }: TopBarProps) {
   return (
@@ -90,9 +94,19 @@ export function TopBar({
               type="button"
               onClick={onOpenSettings}
               aria-label="Open settings and push notification controls"
-              className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+              className={[
+                'relative flex h-10 items-center justify-center gap-1.5 rounded-lg border bg-[var(--bg-surface)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]',
+                geminiStatus === 'quota_exceeded'
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[var(--accent)]'
+                  : 'w-10 border-[var(--border-hairline)]',
+              ].join(' ')}
             >
-              {pushEnabled ? (
+              {geminiStatus === 'quota_exceeded' ? (
+                <>
+                  <WarningCircle size={16} weight="bold" aria-hidden="true" />
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wide">Quota</span>
+                </>
+              ) : pushEnabled ? (
                 <BellRinging size={18} weight="duotone" className="text-[var(--accent)]" aria-hidden="true" />
               ) : (
                 <SlidersHorizontal size={18} weight="regular" aria-hidden="true" />

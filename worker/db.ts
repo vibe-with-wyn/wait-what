@@ -3,6 +3,7 @@ import type {
   Env,
   FeedCategory,
   FeedItem,
+  GeminiStatus,
   NewFeedItemInput,
   PushSubscriptionRow,
   RawSignalInput,
@@ -465,20 +466,100 @@ export async function getWatchlistTopics(db: D1Database): Promise<string[]> {
   return parsed.length > 0 ? parsed : DEFAULT_WATCHLIST_TOPICS;
 }
 
+function getPacificDateKey(date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Los_Angeles',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+export async function recordGeminiHealth(
+  db: D1Database,
+  data: { status: GeminiStatus; message: string; callsMade: number }
+): Promise<void> {
+  const todayPt = getPacificDateKey();
+  const [savedDate, savedCount] = await Promise.all([
+    getSetting(db, 'gemini_calls_date'),
+    getSetting(db, 'gemini_calls_count'),
+  ]);
+
+  const currentCount = savedDate === todayPt ? Number(savedCount || 0) : 0;
+  const nextCount = currentCount + Math.max(0, data.callsMade);
+
+  await Promise.all([
+    setSetting(db, 'gemini_status', data.status),
+    setSetting(db, 'gemini_status_message', data.message),
+    setSetting(db, 'gemini_status_at', new Date().toISOString()),
+    setSetting(db, 'gemini_status_date_pt', todayPt),
+    setSetting(db, 'gemini_calls_date', todayPt),
+    setSetting(db, 'gemini_calls_count', String(nextCount)),
+  ]);
+}
+
 export async function getAppSettings(db: D1Database, env: Env): Promise<AppSettings> {
-  const [topics, lastSyncAt, lastSyncStatus, subCount] = await Promise.all([
+  const [
+    topics,
+    lastSyncAt,
+    lastSyncStatus,
+    storedGeminiStatus,
+    storedGeminiMessage,
+    storedGeminiAt,
+    storedStatusDatePt,
+    callsDatePt,
+    callsCountRaw,
+    subCount,
+  ] = await Promise.all([
     getWatchlistTopics(db),
     getSetting(db, 'last_sync_at'),
     getSetting(db, 'last_sync_status'),
+    getSetting(db, 'gemini_status'),
+    getSetting(db, 'gemini_status_message'),
+    getSetting(db, 'gemini_status_at'),
+    getSetting(db, 'gemini_status_date_pt'),
+    getSetting(db, 'gemini_calls_date'),
+    getSetting(db, 'gemini_calls_count'),
     db.prepare('SELECT COUNT(*) as total FROM push_subscriptions').first<{ total: number }>(),
   ]);
+
+  const hasGeminiKey = Boolean(env.GEMINI_API_KEY?.trim());
+  const todayPt = getPacificDateKey();
+  const geminiCallsToday = callsDatePt === todayPt ? Number(callsCountRaw || 0) : 0;
+
+  let geminiStatus: GeminiStatus = hasGeminiKey ? 'ok' : 'missing';
+  let geminiStatusMessage: string | null = storedGeminiMessage;
+  let geminiStatusAt: string | null = storedGeminiAt;
+
+  if (hasGeminiKey && storedGeminiStatus) {
+    const valid: GeminiStatus[] = ['ok', 'quota_exceeded', 'overloaded', 'error', 'missing'];
+    const parsed = valid.includes(storedGeminiStatus as GeminiStatus)
+      ? (storedGeminiStatus as GeminiStatus)
+      : 'ok';
+
+    // Automatically clear yesterday's daily quota warning after midnight Pacific Time reset
+    if (parsed === 'quota_exceeded' && storedStatusDatePt && storedStatusDatePt !== todayPt) {
+      geminiStatus = 'ok';
+      geminiStatusMessage = 'Daily quota reset at midnight PT.';
+    } else if (parsed !== 'missing') {
+      geminiStatus = parsed;
+    }
+  } else if (!hasGeminiKey) {
+    geminiStatusMessage = 'Add GEMINI_API_KEY in .dev.vars or Cloudflare Secrets.';
+    geminiStatusAt = null;
+  }
 
   return {
     watchlistTopics: topics,
     dailyCronLabel: env.DAILY_CRON_LABEL || '08:30 AM (UTC+8)',
     lastSyncAt,
     lastSyncStatus,
-    hasGeminiKey: Boolean(env.GEMINI_API_KEY?.trim()),
+    hasGeminiKey,
+    geminiModel: env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite',
+    geminiStatus,
+    geminiStatusMessage,
+    geminiStatusAt,
+    geminiCallsToday,
     hasVapidKeys: Boolean(env.VAPID_PUBLIC_KEY?.trim() && env.VAPID_PRIVATE_KEY?.trim()),
     pushDeviceCount: Number(subCount?.total ?? 0),
   };

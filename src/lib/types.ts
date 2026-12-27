@@ -52,12 +52,19 @@ export interface ItemCounts {
   known: number;
 }
 
+export type GeminiStatus = 'ok' | 'quota_exceeded' | 'overloaded' | 'error' | 'missing';
+
 export interface AppSettings {
   watchlistTopics: string[];
   dailyCronLabel: string;
   lastSyncAt: string | null;
   lastSyncStatus: string | null;
   hasGeminiKey: boolean;
+  geminiModel: string;
+  geminiStatus: GeminiStatus;
+  geminiStatusMessage: string | null;
+  geminiStatusAt: string | null;
+  geminiCallsToday: number;
   hasVapidKeys: boolean;
   pushDeviceCount: number;
 }
@@ -77,6 +84,7 @@ export interface SyncRun {
 export interface SyncResponse {
   ok: boolean;
   mode: 'gemini' | 'heuristic';
+  geminiStatus: GeminiStatus;
   signalsCollected: number;
   itemsCreated: number;
   pushSent: number;
