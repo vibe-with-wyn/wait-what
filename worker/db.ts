@@ -5,6 +5,7 @@ import type {
   FeedItem,
   GeminiStatus,
   NewFeedItemInput,
+  PaginationMeta,
   PushSubscriptionRow,
   RawSignalInput,
   RawSignalRow,
@@ -263,9 +264,10 @@ export async function listItems(
     savedOnly?: boolean;
     includeKnown?: boolean;
     query?: string;
-    limit?: number;
+    page?: number;
+    pageSize?: number;
   }
-): Promise<FeedItem[]> {
+): Promise<{ items: FeedItem[]; pagination: PaginationMeta }> {
   const where: string[] = [];
   const binds: unknown[] = [];
 
@@ -286,12 +288,36 @@ export async function listItems(
     binds.push(q, q, q, q);
   }
 
-  const limit = Math.min(Math.max(opts.limit ?? 80, 1), 200);
-  const sql = `SELECT * FROM items ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY is_starter ASC, created_at DESC LIMIT ?`;
-  binds.push(limit);
+  const whereClause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const pageSize = Math.min(Math.max(Math.floor(opts.pageSize ?? 6), 1), 50);
 
-  const res = await db.prepare(sql).bind(...binds).all();
-  return (res.results || []).map((r) => rowToItem(r as Record<string, unknown>));
+  const totalRow = await db
+    .prepare(`SELECT COUNT(*) as total FROM items ${whereClause}`)
+    .bind(...binds)
+    .first<{ total: number }>();
+
+  const totalItems = Number(totalRow?.total ?? 0);
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const page = Math.min(Math.max(Math.floor(opts.page ?? 1), 1), totalPages);
+  const offset = (page - 1) * pageSize;
+
+  const sql = `SELECT * FROM items ${whereClause} ORDER BY is_starter ASC, created_at DESC LIMIT ? OFFSET ?`;
+  const res = await db
+    .prepare(sql)
+    .bind(...binds, pageSize, offset)
+    .all();
+
+  return {
+    items: (res.results || []).map((r) => rowToItem(r as Record<string, unknown>)),
+    pagination: {
+      page,
+      pageSize,
+      totalItems,
+      totalPages,
+      hasNext: page < totalPages,
+      hasPrev: page > 1,
+    },
+  };
 }
 
 export async function getItemCounts(db: D1Database): Promise<Record<string, number>> {

@@ -116,6 +116,15 @@ export interface SyncRunRow {
 
 export type GeminiStatus = 'ok' | 'quota_exceeded' | 'overloaded' | 'error' | 'missing';
 
+export interface PaginationMeta {
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrev: boolean;
+}
+
 export interface AppSettings {
   watchlistTopics: string[];
   dailyCronLabel: string;
