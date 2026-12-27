@@ -1,17 +1,8 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" prefix="og: https://ogp.me/ns#">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="color-scheme" content="light dark" />
-    <script>
-      try {
-        var saved = localStorage.getItem('waitwhat-color-scheme');
-        if (saved === 'light' || saved === 'dark') {
-          document.querySelector('meta[name="color-scheme"]').content = saved;
-        }
-      } catch (e) {}
-    </script>
     <title>WaitWhat: Agent Radar Without the Hype</title>
     <meta
       name="description"
@@ -19,16 +10,18 @@
     />
     <link rel="canonical" href="https://waitwhat.sleepdeprived.workers.dev/" />
 
-    <!-- OpenGraph / Social Preview -->
+    <!-- OpenGraph / Social Preview (placed above scripts for strict Messenger/WhatsApp crawlers) -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="WaitWhat" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:url" content="https://waitwhat.sleepdeprived.workers.dev/" />
     <meta property="og:title" content="WaitWhat: Agent Radar Without the Hype" />
     <meta
       property="og:description"
       content="Personal radar for new agent skills, stacks, terms, and IT debates. Zero AI hype, daily push alerts, and instant plain-English mode."
     />
-    <meta property="og:image" content="https://waitwhat.sleepdeprived.workers.dev/og-card.png" />
+    <meta property="og:image" content="https://waitwhat.sleepdeprived.workers.dev/og-card.png?v=2" />
+    <meta property="og:image:secure_url" content="https://waitwhat.sleepdeprived.workers.dev/og-card.png?v=2" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -44,11 +37,21 @@
       name="twitter:description"
       content="Personal radar for new agent skills, stacks, terms, and IT debates. Zero AI hype, daily push alerts, and instant plain-English mode."
     />
-    <meta name="twitter:image" content="https://waitwhat.sleepdeprived.workers.dev/og-card.png" />
+    <meta name="twitter:image" content="https://waitwhat.sleepdeprived.workers.dev/og-card.png?v=2" />
     <meta
       name="twitter:image:alt"
       content="WaitWhat social preview showing the Ink and Signal Persimmon interface with Plain English toggle."
     />
+
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var saved = localStorage.getItem('waitwhat-color-scheme');
+        if (saved === 'light' || saved === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = saved;
+        }
+      } catch (e) {}
+    </script>
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F9F8F4" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111110" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
