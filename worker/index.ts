@@ -18,13 +18,17 @@ import {
   getExistingTitles,
   getItemById,
   getItemCounts,
+  getItemsEtagSeed,
   getKnownTitles,
+  getSetting,
   getUnprocessedSignals,
   getWatchlistTopics,
+  hasRunningSync,
   insertFeedItem,
   listItems,
   listRecentSyncRuns,
   markSignalsProcessed,
+  pruneOldData,
   recordGeminiHealth,
   savePushSubscription,
   setSetting,
@@ -35,12 +39,20 @@ import { sendPushToAllDevices } from './push';
 import { synthesizeSignals } from './summarizer';
 import type { Env, FeedItem, GeminiStatus, RawSignalInput } from './types';
 
-function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+const MANUAL_SYNC_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
+const COLLECTOR_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes (protects GitHub 10 req/min Search limit)
+
+function json(
+  data: unknown,
+  status = 200,
+  extraHeaders: Record<string, string> = {},
+  cacheControl = 'no-store'
+): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
+      'Cache-Control': cacheControl,
       ...extraHeaders,
     },
   });
@@ -68,17 +80,66 @@ async function runSyncPipeline(
   note: string;
 }> {
   await ensureSeeded(env.DB);
+
+  // Guard 1: Prevent overlapping concurrent syncs from double-spending Gemini & GitHub quotas
+  if (await hasRunningSync(env.DB)) {
+    const current = await getAppSettings(env.DB, env);
+    return {
+      ok: true,
+      mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
+      geminiStatus: current.geminiStatus,
+      signalsCollected: 0,
+      itemsCreated: 0,
+      pushSent: 0,
+      note: 'A sync is already running. Give it a few seconds.',
+    };
+  }
+
+  // Guard 2: Manual sync 5-minute cooldown when no pending signals exist (protects free-tier limits)
+  if (sourceMode === 'manual') {
+    const [lastSyncAt, pendingNow, current] = await Promise.all([
+      getSetting(env.DB, 'last_sync_at'),
+      getUnprocessedSignals(env.DB, 1),
+      getAppSettings(env.DB, env),
+    ]);
+    if (lastSyncAt && pendingNow.length === 0) {
+      const elapsedMs = Date.now() - new Date(lastSyncAt).getTime();
+      if (elapsedMs >= 0 && elapsedMs < MANUAL_SYNC_COOLDOWN_MS) {
+        const minsLeft = Math.max(1, Math.ceil((MANUAL_SYNC_COOLDOWN_MS - elapsedMs) / 60000));
+        return {
+          ok: true,
+          mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
+          geminiStatus: current.geminiStatus,
+          signalsCollected: 0,
+          itemsCreated: 0,
+          pushSent: 0,
+          note: `Already synced moments ago. Wait ~${minsLeft}m to protect your free Gemini & GitHub limits.`,
+        };
+      }
+    }
+  }
+
   const runId = await createSyncRun(env.DB, sourceMode);
 
   try {
     let signalsCollected = 0;
     if (collectFromWeb) {
-      const topics = await getWatchlistTopics(env.DB);
-      const liveSignals = await collectLiveSignals(topics);
-      signalsCollected = await upsertRawSignals(env.DB, liveSignals);
+      // Guard 3: Skip hammering GitHub/Reddit if collectors ran within the last 15 minutes
+      const lastCollectAt = await getSetting(env.DB, 'last_collect_at');
+      const collectRecent =
+        sourceMode === 'manual' &&
+        lastCollectAt &&
+        Date.now() - new Date(lastCollectAt).getTime() < COLLECTOR_COOLDOWN_MS;
+
+      if (!collectRecent) {
+        const topics = await getWatchlistTopics(env.DB);
+        const liveSignals = await collectLiveSignals(topics);
+        signalsCollected = await upsertRawSignals(env.DB, liveSignals);
+        await setSetting(env.DB, 'last_collect_at', new Date().toISOString());
+      }
     }
 
-    const pending = await getUnprocessedSignals(env.DB, 28);
+    const pending = await getUnprocessedSignals(env.DB, 20);
     if (pending.length === 0) {
       const note = 'Nothing new in the last 30 days. Shocking, honestly.';
       const currentSettings = await getAppSettings(env.DB, env);
@@ -123,6 +184,7 @@ async function runSyncPipeline(
       env.DB,
       pending.map((p) => p.id)
     );
+    await pruneOldData(env.DB);
 
     let pushSent = 0;
     if (created.length > 0) {
@@ -232,7 +294,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 
   await ensureSeeded(env.DB);
 
-  // Feed routes
+  // Feed routes (ETag + 304 Not Modified support saves bandwidth & CPU on repeated reads)
   if (pathname === '/api/items' && method === 'GET') {
     const category = url.searchParams.get('category') || undefined;
     const savedOnly = url.searchParams.get('saved') === '1';
@@ -242,6 +304,18 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const sort = sortParam === 'popular' ? 'popular' : 'newest';
     const page = Number(url.searchParams.get('page') || 1);
     const pageSize = Number(url.searchParams.get('pageSize') || 6);
+
+    const etagSeed = await getItemsEtagSeed(env.DB);
+    const etag = `W/"${etagSeed}:${url.search}"`;
+    if (request.headers.get('If-None-Match') === etag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          'Cache-Control': 'private, no-cache',
+        },
+      });
+    }
 
     const [result, counts] = await Promise.all([
       listItems(env.DB, {
@@ -255,7 +329,12 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       }),
       getItemCounts(env.DB),
     ]);
-    return json({ items: result.items, pagination: result.pagination, counts });
+    return json(
+      { items: result.items, pagination: result.pagination, counts },
+      200,
+      { ETag: etag },
+      'private, no-cache'
+    );
   }
 
   const itemMatch = pathname.match(/^\/api\/items\/(\d+)$/);

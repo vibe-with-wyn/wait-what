@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { ArrowsClockwise, ArrowUpRight, BellRinging, Eye, EyeSlash, Tray, WarningCircle } from '@phosphor-icons/react';
+import {
+  ArrowsClockwise,
+  ArrowUpRight,
+  BellRinging,
+  Eye,
+  EyeSlash,
+  Tray,
+  WarningCircle,
+  WifiSlash,
+} from '@phosphor-icons/react';
 import { CategoryTabs } from './components/CategoryTabs';
-import { DetailSheet } from './components/DetailSheet';
 import { FeedCard } from './components/FeedCard';
 import { FeedSkeleton } from './components/FeedSkeleton';
 import { FeedToolbar } from './components/FeedToolbar';
@@ -10,7 +18,6 @@ import { PaginationBar } from './components/PaginationBar';
 import { PinGate } from './components/PinGate';
 import { ScrollPanel } from './components/ScrollPanel';
 import { ScrollToTopButton } from './components/ScrollToTopButton';
-import { SettingsSheet } from './components/SettingsSheet';
 import { SplashLoader } from './components/SplashLoader';
 import { ToastStack, type ToastMessage } from './components/ToastStack';
 import { TopBar } from './components/TopBar';
@@ -19,6 +26,10 @@ import { api, UnauthorizedError } from './lib/api';
 import { preloadWaitWhat } from './lib/preload';
 import { detectPlatform, disableWebPush, enableWebPush } from './lib/pushClient';
 import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SortMode, SyncRun, TabKey } from './lib/types';
+
+// Code-split heavy modal sheets so initial load only ships the feed shell
+const DetailSheet = lazy(() => import('./components/DetailSheet').then((m) => ({ default: m.DetailSheet })));
+const SettingsSheet = lazy(() => import('./components/SettingsSheet').then((m) => ({ default: m.SettingsSheet })));
 
 const DEFAULT_PAGE_SIZE = 6;
 
@@ -52,6 +63,9 @@ export function App() {
 
   const [authState, setAuthState] = useState<'checking' | 'locked' | 'unlocked'>('checking');
   const [usingDefaultPin, setUsingDefaultPin] = useState(false);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
 
   const [activeTab, setActiveTab] = useState<TabKey>('all');
   const [includeKnown, setIncludeKnown] = useState(false);
@@ -82,6 +96,7 @@ export function App() {
   const toastIdRef = useRef(1);
   const skipInitialFetchRef = useRef(false);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const feedAbortRef = useRef<AbortController | null>(null);
 
   const notify = useCallback((text: string) => {
     const id = toastIdRef.current++;
@@ -100,6 +115,21 @@ export function App() {
       window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
     }
   }, []);
+
+  // Track online/offline transitions for PWA status banner
+  useEffect(() => {
+    const onOffline = () => setIsOffline(true);
+    const onOnline = () => {
+      setIsOffline(false);
+      notify('Back online.');
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [notify]);
 
   // Debounce search query so skeleton transitions stay smooth while typing
   useEffect(() => {
@@ -145,7 +175,7 @@ export function App() {
       setAuthState(boot.authenticated ? 'unlocked' : 'locked');
 
       const elapsed = performance.now() - startedAt;
-      const minSplashMs = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 420;
+      const minSplashMs = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 380;
       if (elapsed < minSplashMs) {
         await new Promise((r) => setTimeout(r, minSplashMs - elapsed));
       }
@@ -154,7 +184,7 @@ export function App() {
       setBootState('exiting');
       setTimeout(() => {
         if (active) setBootState('ready');
-      }, 210);
+      }, 200);
     })();
 
     return () => {
@@ -163,18 +193,37 @@ export function App() {
   }, []);
 
   const loadFeed = useCallback(
-    async (targetPage = page) => {
+    async (targetPage = page, force = false) => {
+      const reqParams = {
+        category: activeTab,
+        saved: activeTab === 'saved',
+        includeKnown,
+        q: debouncedQuery,
+        sort,
+        page: targetPage,
+        pageSize,
+      };
+
+      // Instant 0ms render from in-memory TTL cache without skeleton flicker or network request
+      if (!force) {
+        const cached = api.peekItemsCache(reqParams);
+        if (cached) {
+          setItems(cached.items);
+          setPagination(cached.pagination);
+          setCounts(cached.counts);
+          setLoadingFeed(false);
+          return;
+        }
+      }
+
+      feedAbortRef.current?.abort();
+      const controller = new AbortController();
+      feedAbortRef.current = controller;
+
       setLoadingFeed(true);
       try {
-        const res = await api.getItems({
-          category: activeTab,
-          saved: activeTab === 'saved',
-          includeKnown,
-          q: debouncedQuery,
-          sort,
-          page: targetPage,
-          pageSize,
-        });
+        const res = await api.getItems(reqParams, { signal: controller.signal, force });
+        if (controller.signal.aborted) return;
         setItems(res.items);
         setPagination(res.pagination);
         setCounts(res.counts);
@@ -182,21 +231,24 @@ export function App() {
           setPage(res.pagination.page);
         }
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         if (err instanceof UnauthorizedError) {
           setAuthState('locked');
         } else {
           notify(err instanceof Error ? err.message : 'Failed to load feed.');
         }
       } finally {
-        setLoadingFeed(false);
+        if (!controller.signal.aborted) {
+          setLoadingFeed(false);
+        }
       }
     },
     [activeTab, includeKnown, debouncedQuery, sort, pageSize, page, notify]
   );
 
-  const loadSettings = useCallback(async () => {
+  const loadSettings = useCallback(async (force = false) => {
     try {
-      const res = await api.getSettings();
+      const res = await api.getSettings({ force });
       setSettings(res.settings);
       setRuns(res.runs);
     } catch (err) {
@@ -251,7 +303,7 @@ export function App() {
     await api.unlock(pin);
     setPage(1);
     setAuthState('unlocked');
-    void loadSettings();
+    void loadSettings(true);
     notify('You are in. Unlocked for 30 days.');
   }
 
@@ -264,12 +316,16 @@ export function App() {
 
   async function handleSync() {
     if (syncing) return;
+    if (isOffline) {
+      notify('You are offline. Reconnect to pull fresh signals.');
+      return;
+    }
     setSyncing(true);
     try {
       const res = await api.syncNow();
       notify(res.note || `Sync finished: ${res.itemsCreated} new card(s).`);
       setPage(1);
-      await Promise.all([loadFeed(1), loadSettings()]);
+      await Promise.all([loadFeed(1, true), loadSettings(true)]);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         setAuthState('locked');
@@ -281,54 +337,74 @@ export function App() {
     }
   }
 
-  async function handleMarkStatus(id: number, status: 'new' | 'known') {
-    try {
-      const res = await api.updateItem(id, { status });
-      setCounts(res.counts);
-      if (selectedItem?.id === id) setSelectedItem(res.item);
+  const handleMarkStatus = useCallback(
+    async (id: number, status: 'new' | 'known') => {
+      try {
+        const res = await api.updateItem(id, { status });
+        setCounts(res.counts);
+        setSelectedItem((prev) => (prev?.id === id ? res.item : prev));
 
-      const removingFromPage = status === 'known' && !includeKnown && activeTab !== 'saved';
-      if (removingFromPage) {
-        const remainingOnPage = items.filter((it) => it.id !== id).length;
-        const nextPage = remainingOnPage === 0 && page > 1 ? page - 1 : page;
-        if (nextPage !== page) setPage(nextPage);
-        else void loadFeed(page);
-      } else {
-        setItems((prev) => prev.map((it) => (it.id === id ? res.item : it)));
+        const removingFromPage = status === 'known' && !includeKnown && activeTab !== 'saved';
+        if (removingFromPage) {
+          setItems((prev) => {
+            const remaining = prev.filter((it) => it.id !== id);
+            if (remaining.length === 0 && page > 1) {
+              setPage((p) => Math.max(1, p - 1));
+            } else {
+              void loadFeed(page, true);
+            }
+            return remaining;
+          });
+        } else {
+          setItems((prev) => prev.map((it) => (it.id === id ? res.item : it)));
+        }
+
+        notify(
+          status === 'known'
+            ? 'Hidden. WaitWhat will stop lecturing you about this.'
+            : 'Back in your feed.'
+        );
+      } catch (err) {
+        if (err instanceof UnauthorizedError) setAuthState('locked');
+        else notify('Could not update card.');
       }
+    },
+    [includeKnown, activeTab, page, loadFeed, notify]
+  );
 
-      notify(
-        status === 'known'
-          ? 'Hidden. WaitWhat will stop lecturing you about this.'
-          : 'Back in your feed.'
-      );
-    } catch (err) {
-      if (err instanceof UnauthorizedError) setAuthState('locked');
-      else notify('Could not update card.');
-    }
-  }
+  const handleToggleBookmark = useCallback(
+    async (id: number, next: boolean) => {
+      try {
+        const res = await api.updateItem(id, { bookmarked: next });
+        setCounts(res.counts);
+        setSelectedItem((prev) => (prev?.id === id ? res.item : prev));
 
-  async function handleToggleBookmark(id: number, next: boolean) {
-    try {
-      const res = await api.updateItem(id, { bookmarked: next });
-      setCounts(res.counts);
-      if (selectedItem?.id === id) setSelectedItem(res.item);
+        if (!next && activeTab === 'saved') {
+          setItems((prev) => {
+            const remaining = prev.filter((it) => it.id !== id);
+            if (remaining.length === 0 && page > 1) {
+              setPage((p) => Math.max(1, p - 1));
+            } else {
+              void loadFeed(page, true);
+            }
+            return remaining;
+          });
+        } else {
+          setItems((prev) => prev.map((it) => (it.id === id ? res.item : it)));
+        }
 
-      if (!next && activeTab === 'saved') {
-        const remainingOnPage = items.filter((it) => it.id !== id).length;
-        const nextPage = remainingOnPage === 0 && page > 1 ? page - 1 : page;
-        if (nextPage !== page) setPage(nextPage);
-        else void loadFeed(page);
-      } else {
-        setItems((prev) => prev.map((it) => (it.id === id ? res.item : it)));
+        notify(next ? 'Saved for "later" (we both know what that means).' : 'Removed from saved.');
+      } catch (err) {
+        if (err instanceof UnauthorizedError) setAuthState('locked');
+        else notify('Could not update bookmark.');
       }
+    },
+    [activeTab, page, loadFeed, notify]
+  );
 
-      notify(next ? 'Saved for "later" (we both know what that means).' : 'Removed from saved.');
-    } catch (err) {
-      if (err instanceof UnauthorizedError) setAuthState('locked');
-      else notify('Could not update bookmark.');
-    }
-  }
+  const handleOpenDetail = useCallback((item: FeedItem) => {
+    setSelectedItem(item);
+  }, []);
 
   async function handleTogglePush(enable: boolean) {
     setPushBusy(true);
@@ -343,7 +419,7 @@ export function App() {
         setPushEnabled(false);
         notify('Push alerts muted here. Enjoy the peace and quiet.');
       }
-      await loadSettings();
+      await loadSettings(true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not update push subscription.';
       setPushError(msg);
@@ -419,8 +495,19 @@ export function App() {
             />
 
             <main className="mx-auto max-w-4xl px-4 pt-5 sm:px-6">
+              {/* Offline mode notice */}
+              {isOffline && (
+                <div
+                  role="status"
+                  className="mb-4 flex items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-4 py-2.5 text-xs text-[var(--text-primary)]"
+                >
+                  <WifiSlash size={16} weight="bold" className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  <span>You are offline. Browsing cached cards (Simple Mode still works with zero network).</span>
+                </div>
+              )}
+
               {/* Compact status strip: Push prompt */}
-              {!pushEnabled && (platform.supportsPush || platform.needsIosHomeScreen) && (
+              {!pushEnabled && !isOffline && (platform.supportsPush || platform.needsIosHomeScreen) && (
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
                   <div className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
                     <BellRinging
@@ -557,9 +644,9 @@ export function App() {
                         key={item.id}
                         item={item}
                         globalSimple={globalSimple}
-                        onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
-                        onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
-                        onOpenDetail={setSelectedItem}
+                        onMarkStatus={handleMarkStatus}
+                        onToggleBookmark={handleToggleBookmark}
+                        onOpenDetail={handleOpenDetail}
                         onNotify={notify}
                       />
                     ))}
@@ -576,32 +663,40 @@ export function App() {
 
             <ScrollToTopButton visible={showScrollTop} onClick={scrollToTop} />
 
-            <DetailSheet
-              item={selectedItem}
-              globalSimple={globalSimple}
-              onClose={() => setSelectedItem(null)}
-              onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
-              onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
-              onNotify={notify}
-            />
+            <Suspense fallback={null}>
+              {selectedItem && (
+                <DetailSheet
+                  item={selectedItem}
+                  globalSimple={globalSimple}
+                  onClose={() => setSelectedItem(null)}
+                  onMarkStatus={(id, status) => void handleMarkStatus(id, status)}
+                  onToggleBookmark={(id, next) => void handleToggleBookmark(id, next)}
+                  onNotify={notify}
+                />
+              )}
+            </Suspense>
 
-            <SettingsSheet
-              open={settingsOpen}
-              onOpenChange={setSettingsOpen}
-              settings={settings}
-              runs={runs}
-              platform={platform}
-              pushEnabled={pushEnabled}
-              pushBusy={pushBusy}
-              pushError={pushError}
-              onTogglePush={handleTogglePush}
-              onTestPush={handleTestPush}
-              onSaveWatchlist={handleSaveWatchlist}
-              theme={theme}
-              systemPrefersDark={systemPrefersDark}
-              onThemeChange={setTheme}
-              onLockDevice={() => void handleLockDevice()}
-            />
+            <Suspense fallback={null}>
+              {settingsOpen && (
+                <SettingsSheet
+                  open={settingsOpen}
+                  onOpenChange={setSettingsOpen}
+                  settings={settings}
+                  runs={runs}
+                  platform={platform}
+                  pushEnabled={pushEnabled}
+                  pushBusy={pushBusy}
+                  pushError={pushError}
+                  onTogglePush={handleTogglePush}
+                  onTestPush={handleTestPush}
+                  onSaveWatchlist={handleSaveWatchlist}
+                  theme={theme}
+                  systemPrefersDark={systemPrefersDark}
+                  onThemeChange={setTheme}
+                  onLockDevice={() => void handleLockDevice()}
+                />
+              )}
+            </Suspense>
 
             <ToastStack toasts={toasts} onDismiss={dismissToast} />
           </div>

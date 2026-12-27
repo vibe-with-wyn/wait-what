@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import * as Switch from '@radix-ui/react-switch';
 import {
   ArrowCounterClockwise,
@@ -40,7 +40,7 @@ function formatRelativeTime(iso: string): string {
   return `${days}d ago`;
 }
 
-export function FeedCard({
+export const FeedCard = memo(function FeedCard({
   item,
   globalSimple,
   onMarkStatus,
@@ -70,7 +70,7 @@ export function FeedCard({
   return (
     <article
       className={[
-        'group rounded-xl border bg-[var(--bg-surface)] p-5 sm:p-6 transition-colors',
+        'ww-card group rounded-xl border bg-[var(--bg-surface)] p-5 sm:p-6 transition-colors',
         isSimple ? 'border-[var(--sage-border)]' : 'border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
         item.status === 'known' ? 'opacity-70' : '',
       ].join(' ')}
@@ -280,4 +280,4 @@ export function FeedCard({
       </div>
     </article>
   );
-}
+});
