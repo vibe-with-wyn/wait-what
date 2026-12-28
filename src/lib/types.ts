@@ -75,6 +75,8 @@ export interface AppSettings {
   geminiStatusMessage: string | null;
   geminiStatusAt: string | null;
   geminiCallsToday: number;
+  manualSyncsToday: number;
+  manualSyncLimit: number;
   hasVapidKeys: boolean;
   pushDeviceCount: number;
 }
@@ -93,10 +95,13 @@ export interface SyncRun {
 
 export interface SyncResponse {
   ok: boolean;
+  limitReached?: boolean;
   mode: 'gemini' | 'heuristic';
   geminiStatus: GeminiStatus;
   signalsCollected: number;
   itemsCreated: number;
   pushSent: number;
+  manualSyncsToday: number;
+  manualSyncLimit: number;
   note: string;
 }

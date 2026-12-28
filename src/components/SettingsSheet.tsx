@@ -234,7 +234,7 @@ export function SettingsSheet({
                   )}
                 </div>
 
-                <dl className="mt-2.5 grid grid-cols-3 gap-3 text-xs">
+                <dl className="mt-2.5 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
                   <div>
                     <dt className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Schedule</dt>
                     <dd className="mt-0.5 font-medium text-[var(--text-primary)]">
@@ -255,6 +255,14 @@ export function SettingsSheet({
                     </dt>
                     <dd className="mt-0.5 font-mono font-medium text-[var(--text-primary)]">
                       {settings?.geminiCallsToday ?? 0}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                      Manual syncs
+                    </dt>
+                    <dd className="mt-0.5 font-mono font-medium text-[var(--text-primary)]">
+                      {settings?.manualSyncsToday ?? 0} / {settings?.manualSyncLimit ?? 2}
                     </dd>
                   </div>
                 </dl>

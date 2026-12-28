@@ -134,6 +134,8 @@ export interface AppSettings {
   geminiStatusMessage: string | null;
   geminiStatusAt: string | null;
   geminiCallsToday: number;
+  manualSyncsToday: number;
+  manualSyncLimit: number;
   hasVapidKeys: boolean;
   pushDeviceCount: number;
 }

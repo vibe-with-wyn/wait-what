@@ -19,6 +19,8 @@ interface TopBarProps {
   onGlobalSimpleChange: (val: boolean) => void;
   syncing: boolean;
   onSync: () => void;
+  manualSyncsToday?: number;
+  manualSyncLimit?: number;
   pushEnabled: boolean;
   geminiStatus: GeminiStatus;
   onOpenSettings: () => void;
@@ -31,11 +33,15 @@ export function TopBar({
   onGlobalSimpleChange,
   syncing,
   onSync,
+  manualSyncsToday = 0,
+  manualSyncLimit = 2,
   pushEnabled,
   geminiStatus,
   onOpenSettings,
 }: TopBarProps) {
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const manualSyncsLeft = Math.max(0, manualSyncLimit - manualSyncsToday);
+  const syncLimitHit = manualSyncsLeft === 0;
 
   // Press "/" anywhere outside an input to jump directly into search
   useEffect(() => {
@@ -96,20 +102,50 @@ export function TopBar({
               </Switch.Root>
             </label>
 
-            <HintTooltip label="Fetch last 30 days & rewrite with Gemini" side="bottom">
+            <HintTooltip
+              label={
+                syncLimitHit
+                  ? `Daily manual sync limit hit (${manualSyncsToday}/${manualSyncLimit}). Resets at midnight UTC+8.`
+                  : `Fetch last 30 days & rewrite with Gemini (${manualSyncsLeft} of ${manualSyncLimit} left today)`
+              }
+              side="bottom"
+            >
               <button
                 type="button"
                 onClick={onSync}
                 disabled={syncing}
-                className="flex h-10 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] disabled:cursor-wait disabled:opacity-60 cursor-pointer"
+                className={[
+                  'flex h-10 items-center gap-2 rounded-lg border bg-[var(--bg-surface)] px-3 text-xs font-semibold transition-colors disabled:cursor-wait disabled:opacity-60 cursor-pointer',
+                  syncLimitHit
+                    ? 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]'
+                    : 'border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]',
+                ].join(' ')}
               >
                 <ArrowsClockwise
                   size={16}
                   weight="bold"
-                  className={syncing ? 'animate-spin text-[var(--accent)]' : 'text-[var(--accent)]'}
+                  className={
+                    syncing
+                      ? 'animate-spin text-[var(--accent)]'
+                      : syncLimitHit
+                        ? 'text-[var(--text-muted)]'
+                        : 'text-[var(--accent)]'
+                  }
                   aria-hidden="true"
                 />
                 <span>{syncing ? 'Digging...' : 'Sync'}</span>
+                {!syncing && (
+                  <span
+                    className={[
+                      'hidden rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium sm:inline-block',
+                      syncLimitHit
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)]',
+                    ].join(' ')}
+                  >
+                    {manualSyncsLeft}/{manualSyncLimit}
+                  </span>
+                )}
               </button>
             </HintTooltip>
 

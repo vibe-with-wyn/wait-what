@@ -41,6 +41,8 @@ const DetailSheet = lazy(() => import('./components/DetailSheet').then((m) => ({
 const SettingsSheet = lazy(() => import('./components/SettingsSheet').then((m) => ({ default: m.SettingsSheet })));
 
 const DEFAULT_PAGE_SIZE = 6;
+const DAILY_SYNC_LIMIT_MESSAGE =
+  'Easy on the Sync button. Manual sync is capped at twice a day so nobody burns through the free Gemini tier by noon. Auto-sync still runs at 08:30 AM, and your two clicks reset at midnight (UTC+8).';
 
 const EMPTY_COUNTS: ItemCounts = {
   all: 0,
@@ -110,10 +112,14 @@ export function App() {
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const feedAbortRef = useRef<AbortController | null>(null);
 
-  const notify = useCallback((text: string) => {
-    const id = toastIdRef.current++;
-    setToasts((prev) => [...prev.filter((t) => t.text !== text).slice(-2), { id, text }]);
-  }, []);
+  const notify = useCallback(
+    (input: string | Omit<ToastMessage, 'id'>) => {
+      const id = toastIdRef.current++;
+      const next: ToastMessage = typeof input === 'string' ? { id, text: input } : { id, ...input };
+      setToasts((prev) => [...prev.filter((t) => t.text !== next.text).slice(-2), next]);
+    },
+    []
+  );
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -317,9 +323,35 @@ export function App() {
       notify('You are offline. Reconnect to pull fresh signals.');
       return;
     }
+    const limit = settings?.manualSyncLimit ?? 2;
+    const used = settings?.manualSyncsToday ?? 0;
+    if (settings && used >= limit) {
+      notify({
+        title: `Sync limit hit (${used}/${limit} today)`,
+        text: DAILY_SYNC_LIMIT_MESSAGE,
+        tone: 'warning',
+        duration: 7000,
+      });
+      return;
+    }
+
     setSyncing(true);
     try {
       const res = await api.syncNow();
+      if (res.limitReached) {
+        setSettings((prev) =>
+          prev
+            ? { ...prev, manualSyncsToday: res.manualSyncsToday, manualSyncLimit: res.manualSyncLimit }
+            : prev
+        );
+        notify({
+          title: `Sync limit hit (${res.manualSyncsToday}/${res.manualSyncLimit} today)`,
+          text: res.note || DAILY_SYNC_LIMIT_MESSAGE,
+          tone: 'warning',
+          duration: 7000,
+        });
+        return;
+      }
       notify(res.note || `Sync finished: ${res.itemsCreated} new card(s).`);
       setPage(1);
       await Promise.all([loadFeed(1, true), loadSettings(true)]);
@@ -504,6 +536,8 @@ export function App() {
             onGlobalSimpleChange={setGlobalSimple}
             syncing={syncing}
             onSync={() => void handleSync()}
+            manualSyncsToday={settings?.manualSyncsToday}
+            manualSyncLimit={settings?.manualSyncLimit}
             pushEnabled={pushEnabled}
             geminiStatus={settings?.geminiStatus ?? 'ok'}
             onOpenSettings={() => {

@@ -21,7 +21,7 @@ I built **WaitWhat** so I can stay updated on recent topics, stacks, skills, and
 - I stop nodding along when someone drops a brand-new term invented last Tuesday.
 - I spot genuinely useful agent skills and stacks early, and skip the weekend wrappers that will be abandoned by next Friday.
 - Clicking **Got it** or **Save** stays private in your own browser, so anyone can use the feed without messing with anyone else's list.
-- No login form and no PIN wall. Built-in sync cooldowns keep the free tier standing even when friends poke the Sync button.
+- No login form and no PIN wall. Manual sync is capped at twice a day (with a 30-minute cooldown) so the free Gemini tier survives friends poking the Sync button.
 
 ## Stack (boring and $0 on purpose)
 

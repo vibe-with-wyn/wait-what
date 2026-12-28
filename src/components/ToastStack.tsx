@@ -1,9 +1,12 @@
 import * as Toast from '@radix-ui/react-toast';
-import { X } from '@phosphor-icons/react';
+import { WarningCircle, X } from '@phosphor-icons/react';
 
 export interface ToastMessage {
   id: number;
+  title?: string;
   text: string;
+  tone?: 'default' | 'warning';
+  duration?: number;
 }
 
 interface ToastStackProps {
@@ -14,24 +17,62 @@ interface ToastStackProps {
 export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
   return (
     <Toast.Provider swipeDirection="right" duration={4000}>
-      {toasts.map((toast) => (
-        <Toast.Root
-          key={toast.id}
-          open
-          onOpenChange={(open) => {
-            if (!open) onDismiss(toast.id);
-          }}
-          className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-3 text-xs font-medium text-[var(--text-primary)] shadow-md"
-        >
-          <Toast.Description className="leading-relaxed">{toast.text}</Toast.Description>
-          <Toast.Close
-            aria-label="Dismiss notification"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+      {toasts.map((toast) => {
+        const isWarning = toast.tone === 'warning';
+        return (
+          <Toast.Root
+            key={toast.id}
+            open
+            duration={toast.duration ?? (isWarning ? 7000 : 4000)}
+            onOpenChange={(open) => {
+              if (!open) onDismiss(toast.id);
+            }}
+            className={[
+              'flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-xs shadow-md',
+              isWarning
+                ? 'border-[var(--accent-border)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]',
+            ].join(' ')}
           >
-            <X size={14} weight="bold" aria-hidden="true" />
-          </Toast.Close>
-        </Toast.Root>
-      ))}
+            <div className="flex items-start gap-2.5">
+              {isWarning && (
+                <WarningCircle
+                  size={16}
+                  weight="bold"
+                  className="mt-0.5 shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+              )}
+              <div className="space-y-0.5">
+                {toast.title && (
+                  <Toast.Title
+                    className={[
+                      'font-semibold',
+                      isWarning ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]',
+                    ].join(' ')}
+                  >
+                    {toast.title}
+                  </Toast.Title>
+                )}
+                <Toast.Description
+                  className={[
+                    'leading-relaxed',
+                    toast.title ? 'text-[var(--text-secondary)]' : 'font-medium text-[var(--text-primary)]',
+                  ].join(' ')}
+                >
+                  {toast.text}
+                </Toast.Description>
+              </div>
+            </div>
+            <Toast.Close
+              aria-label="Dismiss notification"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X size={14} weight="bold" aria-hidden="true" />
+            </Toast.Close>
+          </Toast.Root>
+        );
+      })}
       <Toast.Viewport
         aria-label="Notifications"
         className="fixed bottom-4 right-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2 outline-none"

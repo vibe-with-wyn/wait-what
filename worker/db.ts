@@ -540,6 +540,8 @@ export async function getWatchlistTopics(db: D1Database): Promise<string[]> {
   return parsed.length > 0 ? parsed : DEFAULT_WATCHLIST_TOPICS;
 }
 
+export const MAX_MANUAL_SYNCS_PER_DAY = 2;
+
 function getPacificDateKey(date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Los_Angeles',
@@ -547,6 +549,52 @@ function getPacificDateKey(date = new Date()): string {
     month: '2-digit',
     day: '2-digit',
   }).format(date);
+}
+
+function getLocalDateKey(date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+export async function getManualSyncUsageToday(db: D1Database): Promise<{
+  used: number;
+  limit: number;
+  remaining: number;
+}> {
+  const today = getLocalDateKey();
+  const [savedDate, savedCount] = await Promise.all([
+    getSetting(db, 'manual_sync_date'),
+    getSetting(db, 'manual_sync_count'),
+  ]);
+  const used = savedDate === today ? Math.max(0, Number(savedCount || 0)) : 0;
+  return {
+    used,
+    limit: MAX_MANUAL_SYNCS_PER_DAY,
+    remaining: Math.max(0, MAX_MANUAL_SYNCS_PER_DAY - used),
+  };
+}
+
+export async function incrementManualSyncUsageToday(db: D1Database): Promise<{
+  used: number;
+  limit: number;
+  remaining: number;
+}> {
+  const today = getLocalDateKey();
+  const current = await getManualSyncUsageToday(db);
+  const used = current.used + 1;
+  await Promise.all([
+    setSetting(db, 'manual_sync_date', today),
+    setSetting(db, 'manual_sync_count', String(used)),
+  ]);
+  return {
+    used,
+    limit: MAX_MANUAL_SYNCS_PER_DAY,
+    remaining: Math.max(0, MAX_MANUAL_SYNCS_PER_DAY - used),
+  };
 }
 
 export async function recordGeminiHealth(
@@ -583,6 +631,7 @@ export async function getAppSettings(db: D1Database, env: Env): Promise<AppSetti
     storedStatusDatePt,
     callsDatePt,
     callsCountRaw,
+    manualSyncUsage,
     subCount,
   ] = await Promise.all([
     getWatchlistTopics(db),
@@ -594,6 +643,7 @@ export async function getAppSettings(db: D1Database, env: Env): Promise<AppSetti
     getSetting(db, 'gemini_status_date_pt'),
     getSetting(db, 'gemini_calls_date'),
     getSetting(db, 'gemini_calls_count'),
+    getManualSyncUsageToday(db),
     db.prepare('SELECT COUNT(*) as total FROM push_subscriptions').first<{ total: number }>(),
   ]);
 
@@ -634,6 +684,8 @@ export async function getAppSettings(db: D1Database, env: Env): Promise<AppSetti
     geminiStatusMessage,
     geminiStatusAt,
     geminiCallsToday,
+    manualSyncsToday: manualSyncUsage.used,
+    manualSyncLimit: manualSyncUsage.limit,
     hasVapidKeys: Boolean(env.VAPID_PUBLIC_KEY?.trim() && env.VAPID_PRIVATE_KEY?.trim()),
     pushDeviceCount: Number(subCount?.total ?? 0),
   };
