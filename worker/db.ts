@@ -1,3 +1,9 @@
+import {
+  DEFAULT_WATCHLIST_QUERIES,
+  WATCHLIST_TOPIC_IDS,
+  getKeywordsForMutedTopics,
+  sanitizeMutedTopicIds,
+} from '../shared/watchlist';
 import type {
   AppSettings,
   Env,
@@ -15,13 +21,7 @@ import type {
   SyncRunRow,
 } from './types';
 
-export const DEFAULT_WATCHLIST_TOPICS = [
-  'agent skills SKILL.md',
-  'coding agents harness',
-  'MCP server tools',
-  'context engineering LLM',
-  'AI agent memory evals',
-];
+export const DEFAULT_WATCHLIST_TOPICS = DEFAULT_WATCHLIST_QUERIES;
 
 const STARTER_ITEMS: NewFeedItemInput[] = [
   {
@@ -313,6 +313,26 @@ export async function releaseSyncLease(db: D1Database): Promise<void> {
   await setSetting(db, 'sync_lock_until', '0');
 }
 
+const MUTED_HAYSTACK_SQL =
+  "LOWER(COALESCE(items.title, '') || ' ' || COALESCE(items.sharp_json, '') || ' ' || COALESCE(items.tags_json, ''))";
+
+function resolveMutedTopicsFilter(mutedTopics?: string[]): {
+  allMuted: boolean;
+  keywords: string[];
+} {
+  const cleanIds = sanitizeMutedTopicIds(mutedTopics);
+  if (cleanIds.length === 0) {
+    return { allMuted: false, keywords: [] };
+  }
+  if (cleanIds.length >= WATCHLIST_TOPIC_IDS.length) {
+    return { allMuted: true, keywords: [] };
+  }
+  return {
+    allMuted: false,
+    keywords: getKeywordsForMutedTopics(cleanIds),
+  };
+}
+
 export async function listItems(
   db: D1Database,
   opts: {
@@ -321,6 +341,7 @@ export async function listItems(
     includeKnown?: boolean;
     excludeIds?: number[];
     includeIds?: number[];
+    mutedTopics?: string[];
     query?: string;
     sort?: 'newest' | 'popular';
     page?: number;
@@ -330,8 +351,11 @@ export async function listItems(
   const pageSize = Math.min(Math.max(Math.floor(opts.pageSize ?? 6), 1), 50);
   const excludeIds = sanitizeIdList(opts.excludeIds);
   const includeIds = sanitizeIdList(opts.includeIds);
+  const mutedFilter = opts.savedOnly
+    ? { allMuted: false, keywords: [] }
+    : resolveMutedTopicsFilter(opts.mutedTopics);
 
-  if (opts.savedOnly && includeIds.length === 0) {
+  if ((opts.savedOnly && includeIds.length === 0) || mutedFilter.allMuted) {
     return {
       items: [],
       pagination: {
@@ -358,6 +382,12 @@ export async function listItems(
   } else if (!opts.includeKnown && excludeIds.length > 0) {
     where.push('id NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))');
     binds.push(JSON.stringify(excludeIds));
+  }
+  if (mutedFilter.keywords.length > 0) {
+    where.push(
+      `NOT EXISTS (SELECT 1 FROM json_each(?) AS mk WHERE INSTR(${MUTED_HAYSTACK_SQL}, CAST(mk.value AS TEXT)) > 0)`
+    );
+    binds.push(JSON.stringify(mutedFilter.keywords));
   }
   if (opts.query?.trim()) {
     const q = `%${opts.query.trim().toLowerCase()}%`;
@@ -405,27 +435,43 @@ export async function listItems(
 
 export async function getItemCounts(
   db: D1Database,
-  opts: { knownIds?: number[]; savedIds?: number[] } = {}
+  opts: { knownIds?: number[]; savedIds?: number[]; mutedTopics?: string[] } = {}
 ): Promise<Record<string, number>> {
   const knownIds = sanitizeIdList(opts.knownIds);
   const savedIds = sanitizeIdList(opts.savedIds);
+  const mutedFilter = resolveMutedTopicsFilter(opts.mutedTopics);
+
+  const mutedWhere = mutedFilter.allMuted
+    ? ' AND 0 = 1'
+    : mutedFilter.keywords.length > 0
+      ? ` AND NOT EXISTS (SELECT 1 FROM muted_kw WHERE INSTR(${MUTED_HAYSTACK_SQL}, muted_kw.kw) > 0)`
+      : '';
 
   const rows = await db
     .prepare(
       `WITH
          known_set AS (SELECT CAST(value AS INTEGER) AS id FROM json_each(?)),
-         saved_set AS (SELECT CAST(value AS INTEGER) AS id FROM json_each(?))
+         saved_set AS (SELECT CAST(value AS INTEGER) AS id FROM json_each(?)),
+         muted_kw  AS (SELECT CAST(value AS TEXT) AS kw FROM json_each(?)),
+         visible_new AS (
+           SELECT category
+           FROM items
+           WHERE id NOT IN (SELECT id FROM known_set)${mutedWhere}
+         )
        SELECT
-         COUNT(*) FILTER (WHERE id NOT IN (SELECT id FROM known_set)) AS all_new,
-         COUNT(*) FILTER (WHERE category = 'skill' AND id NOT IN (SELECT id FROM known_set)) AS skill,
-         COUNT(*) FILTER (WHERE category = 'technique' AND id NOT IN (SELECT id FROM known_set)) AS technique,
-         COUNT(*) FILTER (WHERE category = 'term' AND id NOT IN (SELECT id FROM known_set)) AS term,
-         COUNT(*) FILTER (WHERE category = 'topic' AND id NOT IN (SELECT id FROM known_set)) AS topic,
-         COUNT(*) FILTER (WHERE id IN (SELECT id FROM saved_set)) AS saved,
-         COUNT(*) FILTER (WHERE id IN (SELECT id FROM known_set)) AS known
-       FROM items`
+         (SELECT COUNT(*) FROM visible_new) AS all_new,
+         (SELECT COUNT(*) FROM visible_new WHERE category = 'skill') AS skill,
+         (SELECT COUNT(*) FROM visible_new WHERE category = 'technique') AS technique,
+         (SELECT COUNT(*) FROM visible_new WHERE category = 'term') AS term,
+         (SELECT COUNT(*) FROM visible_new WHERE category = 'topic') AS topic,
+         (SELECT COUNT(*) FROM items WHERE id IN (SELECT id FROM saved_set)) AS saved,
+         (SELECT COUNT(*) FROM items WHERE id IN (SELECT id FROM known_set)) AS known`
     )
-    .bind(JSON.stringify(knownIds), JSON.stringify(savedIds))
+    .bind(
+      JSON.stringify(knownIds),
+      JSON.stringify(savedIds),
+      JSON.stringify(mutedFilter.keywords)
+    )
     .first<Record<string, number>>();
 
   return {
@@ -547,9 +593,16 @@ export async function setSetting(db: D1Database, key: string, value: string): Pr
 
 export async function getWatchlistTopics(db: D1Database): Promise<string[]> {
   const raw = await getSetting(db, 'watchlist_topics');
-  if (!raw) return DEFAULT_WATCHLIST_TOPICS;
-  const parsed = parseJson<string[]>(raw, DEFAULT_WATCHLIST_TOPICS);
-  return parsed.length > 0 ? parsed : DEFAULT_WATCHLIST_TOPICS;
+  const merged = new Set<string>(DEFAULT_WATCHLIST_TOPICS);
+  if (raw) {
+    const parsed = parseJson<string[]>(raw, []);
+    for (const topic of parsed) {
+      if (typeof topic === 'string' && topic.trim()) {
+        merged.add(topic.trim());
+      }
+    }
+  }
+  return Array.from(merged);
 }
 
 export const MAX_MANUAL_SYNCS_PER_DAY = 2;

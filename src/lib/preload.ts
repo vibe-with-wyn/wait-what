@@ -106,6 +106,7 @@ export async function preloadWaitWhat(
         includeIds: isSavedTab ? userState.savedIds : undefined,
         knownIds: isSavedTab || prefs.includeKnown ? userState.knownIds : undefined,
         savedIds: !isSavedTab ? userState.savedIds : undefined,
+        mutedTopics: prefs.mutedTopics.length > 0 ? prefs.mutedTopics : undefined,
         sort: prefs.sort,
         page: 1,
         pageSize: prefs.pageSize,

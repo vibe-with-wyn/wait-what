@@ -1,4 +1,5 @@
 import { verifyIngestSecret } from './auth';
+import { sanitizeMutedTopicIds } from '../shared/watchlist';
 import { collectLiveSignals } from './collectors';
 import {
   createSyncRun,
@@ -341,6 +342,12 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       : savedOnly
         ? includeIds
         : [];
+    const mutedTopics = sanitizeMutedTopicIds(
+      (url.searchParams.get('mutedTopics') || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
     const query = url.searchParams.get('q') || undefined;
     const sortParam = url.searchParams.get('sort');
     const sort = sortParam === 'popular' ? 'popular' : 'newest';
@@ -369,6 +376,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
         includeKnown,
         excludeIds,
         includeIds,
+        mutedTopics,
         query,
         sort,
         page: Number.isFinite(page) ? page : 1,
@@ -377,6 +385,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       getItemCounts(env.DB, {
         knownIds: knownIdsParam,
         savedIds: savedIdsParam,
+        mutedTopics,
       }),
     ]);
     return json(

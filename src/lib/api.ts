@@ -23,6 +23,7 @@ export interface ItemsQueryParams {
   includeIds?: number[];
   knownIds?: number[];
   savedIds?: number[];
+  mutedTopics?: string[];
   q?: string;
   sort?: SortMode;
   page?: number;
@@ -71,6 +72,10 @@ function buildItemsQueryKey(params: ItemsQueryParams): string {
 
   const savedCsv = serializeIds(params.savedIds);
   if (savedCsv) sp.set('savedIds', savedCsv);
+
+  if (params.mutedTopics && params.mutedTopics.length > 0) {
+    sp.set('mutedTopics', [...params.mutedTopics].sort().join(','));
+  }
 
   if (params.q?.trim()) sp.set('q', params.q.trim());
   if (params.sort && params.sort !== 'newest') sp.set('sort', params.sort);
