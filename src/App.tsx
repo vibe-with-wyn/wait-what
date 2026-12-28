@@ -48,6 +48,7 @@ import {
 // Code-split heavy modal sheets so initial load only ships the feed shell
 const DetailSheet = lazy(() => import('./components/DetailSheet').then((m) => ({ default: m.DetailSheet })));
 const SettingsSheet = lazy(() => import('./components/SettingsSheet').then((m) => ({ default: m.SettingsSheet })));
+const FeedbackSheet = lazy(() => import('./components/FeedbackSheet').then((m) => ({ default: m.FeedbackSheet })));
 
 const DEFAULT_PAGE_SIZE = 6;
 const DAILY_SYNC_LIMIT_MESSAGE =
@@ -110,6 +111,7 @@ export function App() {
 
   const [selectedItem, setSelectedItem] = useState<FeedItem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [runs, setRuns] = useState<SyncRun[]>([]);
 
@@ -653,6 +655,7 @@ export function App() {
             manualSyncLimit={settings?.manualSyncLimit}
             pushEnabled={pushEnabled}
             geminiStatus={settings?.geminiStatus ?? 'ok'}
+            onOpenFeedback={() => setFeedbackOpen(true)}
             onOpenSettings={() => {
               setSettingsOpen(true);
               void loadSettings();
@@ -836,8 +839,16 @@ export function App() {
           </main>
 
           <footer className="mx-auto mt-6 w-full max-w-4xl px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-6">
-            <div className="border-t border-[var(--border-hairline)] px-12 pt-3.5 text-center font-mono text-[11px] text-[var(--text-muted)]">
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 border-t border-[var(--border-hairline)] px-12 pt-3.5 text-center font-mono text-[11px] text-[var(--text-muted)]">
               <span>End of the radar · Daily auto-sync {settings?.dailyCronLabel || '08:30 AM (UTC+8)'}</span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setFeedbackOpen(true)}
+                className="font-semibold text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:text-[var(--accent)] hover:decoration-[var(--accent)] cursor-pointer"
+              >
+                Report issue or suggest
+              </button>
             </div>
           </footer>
 
@@ -851,6 +862,19 @@ export function App() {
                 onClose={() => setSelectedItem(null)}
                 onMarkStatus={handleMarkStatus}
                 onToggleBookmark={handleToggleBookmark}
+                onNotify={notify}
+              />
+            )}
+          </Suspense>
+
+          <Suspense fallback={null}>
+            {feedbackOpen && (
+              <FeedbackSheet
+                open={feedbackOpen}
+                onOpenChange={setFeedbackOpen}
+                platform={platform}
+                theme={theme}
+                isOffline={isOffline}
                 onNotify={notify}
               />
             )}

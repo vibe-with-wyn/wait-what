@@ -3,6 +3,7 @@ import * as Switch from '@radix-ui/react-switch';
 import {
   ArrowsClockwise,
   BellRinging,
+  ChatCircleText,
   Eyeglasses,
   MagnifyingGlass,
   SlidersHorizontal,
@@ -23,6 +24,7 @@ interface TopBarProps {
   manualSyncLimit?: number;
   pushEnabled: boolean;
   geminiStatus: GeminiStatus;
+  onOpenFeedback: () => void;
   onOpenSettings: () => void;
 }
 
@@ -37,6 +39,7 @@ export function TopBar({
   manualSyncLimit = 2,
   pushEnabled,
   geminiStatus,
+  onOpenFeedback,
   onOpenSettings,
 }: TopBarProps) {
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -147,6 +150,17 @@ export function TopBar({
                     {manualSyncsLeft}/{manualSyncLimit}
                   </span>
                 )}
+              </button>
+            </HintTooltip>
+
+            <HintTooltip label="Report an issue or suggest a topic" side="bottom">
+              <button
+                type="button"
+                onClick={onOpenFeedback}
+                aria-label="Report an issue or suggest a topic"
+                className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <ChatCircleText size={18} weight="regular" aria-hidden="true" />
               </button>
             </HintTooltip>
 
