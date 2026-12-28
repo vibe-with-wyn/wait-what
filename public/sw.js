@@ -104,8 +104,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never cache sync, settings, or push endpoints
-  if (url.pathname.startsWith('/api/')) return;
+  // Never cache version probe, sync, settings, or push endpoints
+  if (url.pathname === '/version.json' || url.pathname.startsWith('/api/')) return;
 
   // HTML navigations: NetworkFirst with cache revalidation so deploys show up immediately
   if (request.mode === 'navigate') {

@@ -4,22 +4,35 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-function stampServiceWorkerBuildId(): Plugin {
+const BUILD_ID = Date.now().toString(36);
+
+function stampPwaBuildArtifacts(buildId: string): Plugin {
   return {
-    name: 'waitwhat-sw-build-id',
+    name: 'waitwhat-pwa-build-stamp',
     closeBundle() {
-      const swPath = path.resolve(process.cwd(), 'dist/client/sw.js');
-      if (!fs.existsSync(swPath)) return;
-      const buildId = Date.now().toString(36);
-      const raw = fs.readFileSync(swPath, 'utf8');
-      const stamped = raw.replace(/__WW_BUILD_ID__/g, buildId);
-      fs.writeFileSync(swPath, stamped, 'utf8');
+      const outDir = path.resolve(process.cwd(), 'dist/client');
+      const swPath = path.join(outDir, 'sw.js');
+      if (fs.existsSync(swPath)) {
+        const raw = fs.readFileSync(swPath, 'utf8');
+        const stamped = raw.replace(/__WW_BUILD_ID__/g, buildId);
+        fs.writeFileSync(swPath, stamped, 'utf8');
+      }
+
+      const versionPath = path.join(outDir, 'version.json');
+      fs.writeFileSync(
+        versionPath,
+        JSON.stringify({ buildId, builtAt: new Date().toISOString() }),
+        'utf8'
+      );
     },
   };
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), stampServiceWorkerBuildId()],
+  define: {
+    __WW_APP_BUILD_ID__: JSON.stringify(BUILD_ID),
+  },
+  plugins: [react(), tailwindcss(), stampPwaBuildArtifacts(BUILD_ID)],
   build: {
     outDir: 'dist/client',
     emptyOutDir: true,
