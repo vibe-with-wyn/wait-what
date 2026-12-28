@@ -20,9 +20,8 @@ Everything you need to run **WaitWhat** locally on Windows, deploy it for $0 on 
    npm run generate:icons
    node scripts/generate-vapid.mjs --write-dev-vars
    ```
-3. Open `.dev.vars` and set your personal PIN and free Gemini key:
+3. Open `.dev.vars` and drop in your free Gemini key:
    ```env
-   APP_PIN=1234
    GEMINI_API_KEY=your-free-gemini-key
    ```
 4. Apply the local Cloudflare D1 SQLite migration:
@@ -33,7 +32,7 @@ Everything you need to run **WaitWhat** locally on Windows, deploy it for $0 on 
    ```powershell
    npm run dev
    ```
-   Open `http://localhost:8787` in Chrome or Edge and enter your PIN (default `1234`).
+   Open `http://localhost:8787` in Chrome or Edge. WaitWhat opens straight into the feed with no login or PIN wall.
 
 *(Optional)* For instant React HMR while editing frontend code, run two terminals:
 - Terminal 1: `npm run dev:worker`
@@ -62,10 +61,8 @@ Cloudflare's free tier gives you an automatic HTTPS URL (required for phone Web 
    ```powershell
    npm run generate:vapid
    ```
-5. Store your 7 production secrets in Cloudflare (never commit `.dev.vars`; use `mailto:your-email@example.com` for `VAPID_SUBJECT` so Apple/iOS Push accepts it):
+5. Store your 5 production secrets in Cloudflare (never commit `.dev.vars`; use `mailto:your-email@example.com` for `VAPID_SUBJECT` so Apple/iOS Push accepts it):
    ```powershell
-   npx wrangler secret put APP_PIN
-   npx wrangler secret put SESSION_SECRET
    npx wrangler secret put GEMINI_API_KEY
    npx wrangler secret put VAPID_PUBLIC_KEY
    npx wrangler secret put VAPID_PRIVATE_KEY
@@ -83,16 +80,15 @@ Your daily cron (`30 0 * * *` UTC = **08:30 AM UTC+8**) runs automatically even 
 
 ## 3. Enabling Push Notifications
 
-### Windows & Android (Chrome / Edge)
+### Windows & Android (Chrome / Edge / Brave)
 1. Open your deployed `https://...workers.dev` URL (or `http://localhost:8787` on Windows).
-2. Unlock once with your PIN.
-3. Open **Settings**, toggle **Push notifications** ON, and click **Send test push**.
+2. Open **Settings**, toggle **Push notifications** ON, and click **Ping me now** (sends a test alert only to this device).
 
 ### iPhone / iPad (iOS 16.4+)
 Safari only allows Web Push for installed Home Screen PWAs:
 1. Open your deployed HTTPS URL in **Safari**.
 2. Tap **Share -> Add to Home Screen**.
-3. Launch **WaitWhat** from the new Home Screen icon, unlock with your PIN, open **Settings**, flip **Push notifications** ON, and click **Send test push**.
+3. Launch **WaitWhat** from the new Home Screen icon, open **Settings**, flip **Push notifications** ON, and click **Ping me now**.
 
 ---
 

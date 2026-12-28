@@ -3,8 +3,6 @@ export type FeedCategory = 'skill' | 'technique' | 'term' | 'topic';
 export interface Env {
   DB: D1Database;
   ASSETS?: Fetcher;
-  APP_PIN?: string;
-  SESSION_SECRET?: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   VAPID_PUBLIC_KEY?: string;

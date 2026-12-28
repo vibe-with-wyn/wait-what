@@ -1,6 +1,5 @@
 import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SortMode, SyncResponse, SyncRun } from './types';
 
-const TOKEN_STORAGE_KEY = 'waitwhat-session-token';
 const FEED_CACHE_TTL_MS = 60 * 1000; // 60s client-side TTL cuts repeat Worker + D1 reads
 const SETTINGS_CACHE_TTL_MS = 30 * 1000;
 const MAX_FEED_CACHE_ENTRIES = 24;
@@ -14,6 +13,20 @@ export interface FeedResponse {
 export interface SettingsResponse {
   settings: AppSettings;
   runs: SyncRun[];
+}
+
+export interface ItemsQueryParams {
+  category?: string;
+  saved?: boolean;
+  includeKnown?: boolean;
+  excludeIds?: number[];
+  includeIds?: number[];
+  knownIds?: number[];
+  savedIds?: number[];
+  q?: string;
+  sort?: SortMode;
+  page?: number;
+  pageSize?: number;
 }
 
 interface CacheEntry<T> {
@@ -34,48 +47,31 @@ export function invalidateAllClientCaches(): void {
   settingsCache = null;
 }
 
-export function getStoredToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
+function serializeIds(ids?: number[]): string {
+  if (!ids || ids.length === 0) return '';
+  return ids.join(',');
 }
 
-export function setStoredToken(token: string | null): void {
-  try {
-    if (token) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
-}
-
-export class UnauthorizedError extends Error {
-  constructor() {
-    super('Session locked');
-    this.name = 'UnauthorizedError';
-  }
-}
-
-function buildItemsQueryKey(params: {
-  category?: string;
-  saved?: boolean;
-  includeKnown?: boolean;
-  q?: string;
-  sort?: SortMode;
-  page?: number;
-  pageSize?: number;
-}): string {
+function buildItemsQueryKey(params: ItemsQueryParams): string {
   const sp = new URLSearchParams();
   if (params.category && params.category !== 'all' && params.category !== 'saved') {
     sp.set('category', params.category);
   }
   if (params.saved) sp.set('saved', '1');
   if (params.includeKnown) sp.set('includeKnown', '1');
+
+  const excludeCsv = serializeIds(params.excludeIds);
+  if (excludeCsv) sp.set('excludeIds', excludeCsv);
+
+  const includeCsv = serializeIds(params.includeIds);
+  if (includeCsv) sp.set('includeIds', includeCsv);
+
+  const knownCsv = serializeIds(params.knownIds);
+  if (knownCsv) sp.set('knownIds', knownCsv);
+
+  const savedCsv = serializeIds(params.savedIds);
+  if (savedCsv) sp.set('savedIds', savedCsv);
+
   if (params.q?.trim()) sp.set('q', params.q.trim());
   if (params.sort && params.sort !== 'newest') sp.set('sort', params.sort);
   if (params.page && params.page > 1) sp.set('page', String(params.page));
@@ -85,13 +81,9 @@ function buildItemsQueryKey(params: {
 }
 
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = getStoredToken();
   const headers = new Headers(init.headers);
   if (!headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json');
-  }
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
   }
 
   const res = await fetch(path, {
@@ -99,12 +91,6 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers,
     credentials: 'same-origin',
   });
-
-  if (res.status === 401) {
-    setStoredToken(null);
-    invalidateAllClientCaches();
-    throw new UnauthorizedError();
-  }
 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
@@ -114,36 +100,7 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  checkSession: () => apiFetch<{ authenticated: boolean; usingDefaultPin: boolean }>('/api/auth/session'),
-
-  unlock: async (pin: string) => {
-    invalidateAllClientCaches();
-    const res = await apiFetch<{ ok: boolean; token: string; expiresAt: number }>('/api/auth/unlock', {
-      method: 'POST',
-      body: JSON.stringify({ pin }),
-    });
-    if (res.token) setStoredToken(res.token);
-    return res;
-  },
-
-  lock: async () => {
-    try {
-      await apiFetch('/api/auth/lock', { method: 'POST' });
-    } finally {
-      setStoredToken(null);
-      invalidateAllClientCaches();
-    }
-  },
-
-  peekItemsCache: (params: {
-    category?: string;
-    saved?: boolean;
-    includeKnown?: boolean;
-    q?: string;
-    sort?: SortMode;
-    page?: number;
-    pageSize?: number;
-  }): FeedResponse | null => {
+  peekItemsCache: (params: ItemsQueryParams): FeedResponse | null => {
     const key = buildItemsQueryKey(params);
     const entry = feedCache.get(key);
     if (!entry) return null;
@@ -152,15 +109,7 @@ export const api = {
   },
 
   getItems: async (
-    params: {
-      category?: string;
-      saved?: boolean;
-      includeKnown?: boolean;
-      q?: string;
-      sort?: SortMode;
-      page?: number;
-      pageSize?: number;
-    },
+    params: ItemsQueryParams,
     opts: { signal?: AbortSignal; force?: boolean } = {}
   ): Promise<FeedResponse> => {
     const path = buildItemsQueryKey(params);
@@ -172,9 +121,7 @@ export const api = {
       return cached.data;
     }
 
-    const token = getStoredToken();
     const headers = new Headers();
-    if (token) headers.set('Authorization', `Bearer ${token}`);
     if (cached?.etag) headers.set('If-None-Match', cached.etag);
 
     const res = await fetch(path, {
@@ -182,12 +129,6 @@ export const api = {
       credentials: 'same-origin',
       signal: opts.signal,
     });
-
-    if (res.status === 401) {
-      setStoredToken(null);
-      invalidateAllClientCaches();
-      throw new UnauthorizedError();
-    }
 
     // 304 Not Modified: reuse cached JSON and refresh TTL
     if (res.status === 304 && cached) {
@@ -215,15 +156,6 @@ export const api = {
 
   getItem: (id: number) => apiFetch<{ item: FeedItem }>(`/api/items/${id}`),
 
-  updateItem: async (id: number, patch: { status?: 'new' | 'known'; bookmarked?: boolean }) => {
-    const res = await apiFetch<{ item: FeedItem; counts: ItemCounts }>(`/api/items/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
-    invalidateFeedCache();
-    return res;
-  },
-
   syncNow: async () => {
     const res = await apiFetch<SyncResponse>('/api/sync', {
       method: 'POST',
@@ -240,15 +172,6 @@ export const api = {
     const data = await apiFetch<SettingsResponse>('/api/settings');
     settingsCache = { data, storedAt: now };
     return data;
-  },
-
-  updateWatchlist: async (watchlistTopics: string[]) => {
-    const res = await apiFetch<{ settings: AppSettings }>('/api/settings', {
-      method: 'PUT',
-      body: JSON.stringify({ watchlistTopics }),
-    });
-    settingsCache = null;
-    return res;
   },
 
   getVapidPublicKey: () => apiFetch<{ publicKey: string }>('/api/push/vapid-key'),
@@ -271,8 +194,9 @@ export const api = {
     return res;
   },
 
-  sendTestPush: () =>
+  sendTestPush: (endpoint: string) =>
     apiFetch<{ ok: boolean; sent: number; failed: number; note: string }>('/api/push/test', {
       method: 'POST',
+      body: JSON.stringify({ endpoint }),
     }),
 };

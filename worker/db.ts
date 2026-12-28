@@ -199,11 +199,23 @@ function rowToItem(row: Record<string, unknown>): FeedItem {
     sourcePlatform: String(row.source_platform || 'Web'),
     engagementScore: Number(row.engagement_score || 0),
     isStarter: Number(row.is_starter || 0) === 1,
-    status: String(row.status) === 'known' ? 'known' : 'new',
-    bookmarked: Number(row.bookmarked || 0) === 1,
+    status: 'new',
+    bookmarked: false,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
+}
+
+function sanitizeIdList(ids?: number[], max = 500): number[] {
+  if (!ids || ids.length === 0) return [];
+  const unique = new Set<number>();
+  for (const id of ids) {
+    if (Number.isSafeInteger(id) && id > 0 && id <= 2147483647) {
+      unique.add(id);
+      if (unique.size >= max) break;
+    }
+  }
+  return Array.from(unique).sort((a, b) => a - b);
 }
 
 async function sha256Hex(input: string): Promise<string> {
@@ -295,12 +307,32 @@ export async function listItems(
     category?: string;
     savedOnly?: boolean;
     includeKnown?: boolean;
+    excludeIds?: number[];
+    includeIds?: number[];
     query?: string;
     sort?: 'newest' | 'popular';
     page?: number;
     pageSize?: number;
   }
 ): Promise<{ items: FeedItem[]; pagination: PaginationMeta }> {
+  const pageSize = Math.min(Math.max(Math.floor(opts.pageSize ?? 6), 1), 50);
+  const excludeIds = sanitizeIdList(opts.excludeIds);
+  const includeIds = sanitizeIdList(opts.includeIds);
+
+  if (opts.savedOnly && includeIds.length === 0) {
+    return {
+      items: [],
+      pagination: {
+        page: 1,
+        pageSize,
+        totalItems: 0,
+        totalPages: 1,
+        hasNext: false,
+        hasPrev: false,
+      },
+    };
+  }
+
   const where: string[] = [];
   const binds: unknown[] = [];
 
@@ -309,9 +341,11 @@ export async function listItems(
     binds.push(opts.category);
   }
   if (opts.savedOnly) {
-    where.push('bookmarked = 1');
-  } else if (!opts.includeKnown) {
-    where.push("status = 'new'");
+    where.push('id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))');
+    binds.push(JSON.stringify(includeIds));
+  } else if (!opts.includeKnown && excludeIds.length > 0) {
+    where.push('id NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))');
+    binds.push(JSON.stringify(excludeIds));
   }
   if (opts.query?.trim()) {
     const q = `%${opts.query.trim().toLowerCase()}%`;
@@ -322,7 +356,6 @@ export async function listItems(
   }
 
   const whereClause = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const pageSize = Math.min(Math.max(Math.floor(opts.pageSize ?? 6), 1), 50);
 
   const totalRow = await db
     .prepare(`SELECT COUNT(*) as total FROM items ${whereClause}`)
@@ -358,19 +391,29 @@ export async function listItems(
   };
 }
 
-export async function getItemCounts(db: D1Database): Promise<Record<string, number>> {
+export async function getItemCounts(
+  db: D1Database,
+  opts: { knownIds?: number[]; savedIds?: number[] } = {}
+): Promise<Record<string, number>> {
+  const knownIds = sanitizeIdList(opts.knownIds);
+  const savedIds = sanitizeIdList(opts.savedIds);
+
   const rows = await db
     .prepare(
-      `SELECT
-         COUNT(*) FILTER (WHERE status = 'new') AS all_new,
-         COUNT(*) FILTER (WHERE status = 'new' AND category = 'skill') AS skill,
-         COUNT(*) FILTER (WHERE status = 'new' AND category = 'technique') AS technique,
-         COUNT(*) FILTER (WHERE status = 'new' AND category = 'term') AS term,
-         COUNT(*) FILTER (WHERE status = 'new' AND category = 'topic') AS topic,
-         COUNT(*) FILTER (WHERE bookmarked = 1) AS saved,
-         COUNT(*) FILTER (WHERE status = 'known') AS known
+      `WITH
+         known_set AS (SELECT CAST(value AS INTEGER) AS id FROM json_each(?)),
+         saved_set AS (SELECT CAST(value AS INTEGER) AS id FROM json_each(?))
+       SELECT
+         COUNT(*) FILTER (WHERE id NOT IN (SELECT id FROM known_set)) AS all_new,
+         COUNT(*) FILTER (WHERE category = 'skill' AND id NOT IN (SELECT id FROM known_set)) AS skill,
+         COUNT(*) FILTER (WHERE category = 'technique' AND id NOT IN (SELECT id FROM known_set)) AS technique,
+         COUNT(*) FILTER (WHERE category = 'term' AND id NOT IN (SELECT id FROM known_set)) AS term,
+         COUNT(*) FILTER (WHERE category = 'topic' AND id NOT IN (SELECT id FROM known_set)) AS topic,
+         COUNT(*) FILTER (WHERE id IN (SELECT id FROM saved_set)) AS saved,
+         COUNT(*) FILTER (WHERE id IN (SELECT id FROM known_set)) AS known
        FROM items`
     )
+    .bind(JSON.stringify(knownIds), JSON.stringify(savedIds))
     .first<Record<string, number>>();
 
   return {
@@ -387,32 +430,6 @@ export async function getItemCounts(db: D1Database): Promise<Record<string, numb
 export async function getItemById(db: D1Database, id: number): Promise<FeedItem | null> {
   const row = await db.prepare('SELECT * FROM items WHERE id = ?').bind(id).first<Record<string, unknown>>();
   return row ? rowToItem(row) : null;
-}
-
-export async function updateItemState(
-  db: D1Database,
-  id: number,
-  patch: { status?: 'new' | 'known'; bookmarked?: boolean }
-): Promise<FeedItem | null> {
-  const sets: string[] = [];
-  const binds: unknown[] = [];
-
-  if (patch.status === 'new' || patch.status === 'known') {
-    sets.push('status = ?');
-    binds.push(patch.status);
-  }
-  if (typeof patch.bookmarked === 'boolean') {
-    sets.push('bookmarked = ?');
-    binds.push(patch.bookmarked ? 1 : 0);
-  }
-  if (sets.length === 0) return getItemById(db, id);
-
-  sets.push('updated_at = ?');
-  binds.push(new Date().toISOString());
-  binds.push(id);
-
-  await db.prepare(`UPDATE items SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run();
-  return getItemById(db, id);
 }
 
 export async function insertFeedItem(db: D1Database, item: NewFeedItemInput): Promise<FeedItem | null> {
@@ -444,13 +461,6 @@ export async function insertFeedItem(db: D1Database, item: NewFeedItemInput): Pr
   if (!res.meta.changes) return null;
   const insertedId = Number(res.meta.last_row_id);
   return getItemById(db, insertedId);
-}
-
-export async function getKnownTitles(db: D1Database): Promise<string[]> {
-  const res = await db
-    .prepare("SELECT title FROM items WHERE status = 'known' ORDER BY updated_at DESC LIMIT 80")
-    .all<{ title: string }>();
-  return (res.results || []).map((r) => r.title);
 }
 
 export async function getExistingTitles(db: D1Database): Promise<string[]> {
@@ -649,6 +659,17 @@ export async function savePushSubscription(
 
 export async function deletePushSubscription(db: D1Database, endpoint: string): Promise<void> {
   await db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(endpoint).run();
+}
+
+export async function getPushSubscriptionByEndpoint(
+  db: D1Database,
+  endpoint: string
+): Promise<PushSubscriptionRow | null> {
+  const row = await db
+    .prepare('SELECT * FROM push_subscriptions WHERE endpoint = ?')
+    .bind(endpoint)
+    .first<PushSubscriptionRow>();
+  return row ?? null;
 }
 
 export async function listPushSubscriptions(db: D1Database): Promise<PushSubscriptionRow[]> {
