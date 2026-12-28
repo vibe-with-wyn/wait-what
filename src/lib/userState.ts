@@ -1,13 +1,35 @@
-import type { FeedItem } from './types';
+import type { FeedItem, SortMode, TabKey } from './types';
 
 const USER_STATE_KEY = 'waitwhat-user-state-v1';
+const USER_PREFS_KEY = 'waitwhat-user-prefs-v1';
 const LEGACY_TOKEN_KEY = 'waitwhat-session-token';
 const MAX_STORED_IDS = 500;
+
+const VALID_TABS: readonly TabKey[] = ['all', 'skill', 'technique', 'term', 'topic', 'saved'];
+const VALID_PAGE_SIZES = [6, 12, 24] as const;
 
 export interface UserState {
   knownIds: number[];
   savedIds: number[];
 }
+
+export interface UserPreferences {
+  activeTab: TabKey;
+  includeKnown: boolean;
+  sort: SortMode;
+  pageSize: number;
+  globalSimple: boolean;
+  pushEnabled: boolean;
+}
+
+export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  activeTab: 'all',
+  includeKnown: false,
+  sort: 'newest',
+  pageSize: 6,
+  globalSimple: false,
+  pushEnabled: false,
+};
 
 function sanitizeIds(raw: unknown): number[] {
   if (!Array.isArray(raw)) return [];
@@ -46,6 +68,40 @@ export function saveUserState(state: UserState): void {
         savedIds: sanitizeIds(state.savedIds),
       })
     );
+  } catch {
+    // Ignore storage quota or private mode errors
+  }
+}
+
+export function loadUserPreferences(): UserPreferences {
+  try {
+    const raw = localStorage.getItem(USER_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_USER_PREFERENCES };
+    const parsed = JSON.parse(raw) as Partial<Record<keyof UserPreferences, unknown>>;
+    const activeTab =
+      typeof parsed.activeTab === 'string' && (VALID_TABS as readonly string[]).includes(parsed.activeTab)
+        ? (parsed.activeTab as TabKey)
+        : DEFAULT_USER_PREFERENCES.activeTab;
+    const includeKnown =
+      typeof parsed.includeKnown === 'boolean' ? parsed.includeKnown : DEFAULT_USER_PREFERENCES.includeKnown;
+    const sort: SortMode = parsed.sort === 'popular' ? 'popular' : 'newest';
+    const rawSize = Number(parsed.pageSize);
+    const pageSize = (VALID_PAGE_SIZES as readonly number[]).includes(rawSize)
+      ? rawSize
+      : DEFAULT_USER_PREFERENCES.pageSize;
+    const globalSimple =
+      typeof parsed.globalSimple === 'boolean' ? parsed.globalSimple : DEFAULT_USER_PREFERENCES.globalSimple;
+    const pushEnabled =
+      typeof parsed.pushEnabled === 'boolean' ? parsed.pushEnabled : DEFAULT_USER_PREFERENCES.pushEnabled;
+    return { activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled };
+  } catch {
+    return { ...DEFAULT_USER_PREFERENCES };
+  }
+}
+
+export function saveUserPreferences(prefs: UserPreferences): void {
+  try {
+    localStorage.setItem(USER_PREFS_KEY, JSON.stringify(prefs));
   } catch {
     // Ignore storage quota or private mode errors
   }

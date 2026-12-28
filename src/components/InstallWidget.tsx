@@ -81,7 +81,7 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
 
   return (
     <>
-      <div ref={containerRef} className="fixed bottom-5 left-5 z-30 flex flex-col items-start gap-2.5">
+      <div ref={containerRef} className="fixed bottom-5 left-5 z-[60] flex flex-col items-start gap-2.5">
         {/* Floating Install Banner */}
         {bannerOpen && (
           <section
@@ -179,10 +179,10 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
       {/* Fallback Step-by-Step Guide Modal (Humanized, plain English for Android, iOS, Desktop) */}
       <Dialog.Root open={guideOpen} onOpenChange={setGuideOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="ww-overlay fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px]" />
+          <Dialog.Overlay className="ww-overlay fixed inset-0 z-[70] bg-black/55 backdrop-blur-[2px]" />
           <Dialog.Content
             aria-describedby={undefined}
-            className="ww-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
+            className="ww-sheet fixed inset-x-0 bottom-0 z-[75] flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
           >
             <ScrollPanel className="max-h-[90dvh] w-full" viewportClassName="max-h-[90dvh]">
               <div className="space-y-5 p-6 pr-8 sm:p-7 sm:pr-9">

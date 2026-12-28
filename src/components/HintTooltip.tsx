@@ -17,7 +17,7 @@ export function HintTooltip({ label, shortcut, side = 'top', children }: HintToo
           side={side}
           sideOffset={6}
           collisionPadding={10}
-          className="ww-tooltip z-50 flex items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)] shadow-md select-none"
+          className="ww-tooltip z-[85] flex items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)] shadow-md select-none"
         >
           <span>{label}</span>
           {shortcut && (
