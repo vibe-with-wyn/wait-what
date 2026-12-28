@@ -1,12 +1,18 @@
 import * as Toast from '@radix-ui/react-toast';
 import { WarningCircle, X } from '@phosphor-icons/react';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastMessage {
   id: number;
   title?: string;
   text: string;
   tone?: 'default' | 'warning';
   duration?: number;
+  action?: ToastAction;
 }
 
 interface ToastStackProps {
@@ -34,7 +40,7 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
                 : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]',
             ].join(' ')}
           >
-            <div className="flex items-start gap-2.5">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
               {isWarning && (
                 <WarningCircle
                   size={16}
@@ -43,7 +49,7 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
                   aria-hidden="true"
                 />
               )}
-              <div className="space-y-0.5">
+              <div className="min-w-0 flex-1 space-y-1">
                 {toast.title && (
                   <Toast.Title
                     className={[
@@ -62,6 +68,19 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
                 >
                   {toast.text}
                 </Toast.Description>
+                {toast.action && (
+                  <div className="pt-1.5">
+                    <Toast.Action asChild altText={toast.action.label}>
+                      <button
+                        type="button"
+                        onClick={toast.action.onClick}
+                        className="inline-flex h-8 items-center rounded-md bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)] cursor-pointer"
+                      >
+                        {toast.action.label}
+                      </button>
+                    </Toast.Action>
+                  </div>
+                )}
               </div>
             </div>
             <Toast.Close
