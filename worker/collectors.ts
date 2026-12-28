@@ -1,3 +1,4 @@
+import { pickRotatingTopics } from '../shared/watchlist';
 import type { RawSignalInput } from './types';
 
 const FETCH_TIMEOUT_MS = 8500;
@@ -206,9 +207,12 @@ async function fetchBluesky(): Promise<RawSignalInput[]> {
 }
 
 export async function collectLiveSignals(topics: string[]): Promise<RawSignalInput[]> {
+  // Rotate 4 topics per day so all 12 curated topics stay covered without exceeding free-tier limits
+  const activeTopics = pickRotatingTopics(topics, 4);
+
   const [hn, gh, reddit, bsky] = await Promise.all([
-    fetchHackerNews(topics),
-    fetchGitHubRepos(topics),
+    fetchHackerNews(activeTopics),
+    fetchGitHubRepos(activeTopics),
     fetchReddit(),
     fetchBluesky(),
   ]);

@@ -4,6 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import * as RadioGroup from '@radix-ui/react-radio-group';
 import * as Switch from '@radix-ui/react-switch';
 import {
+  ArrowCounterClockwise,
   ArrowUpRight,
   BellRinging,
   BellSlash,
@@ -14,12 +15,14 @@ import {
   DeviceMobile,
   Moon,
   PaperPlaneTilt,
+  Plus,
   Share,
   ShieldWarning,
   Sun,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
+import { WATCHLIST_CATALOG } from '../../shared/watchlist';
 import type { ThemeChoice } from '../hooks/useTheme';
 import type { PlatformInfo } from '../lib/pushClient';
 import type { AppSettings, SyncRun } from '../lib/types';
@@ -40,6 +43,10 @@ interface SettingsSheetProps {
   theme: ThemeChoice;
   systemPrefersDark: boolean;
   onThemeChange: (next: ThemeChoice) => void;
+  mutedTopics: string[];
+  onToggleTopic: (topicId: string) => void;
+  onRestoreAllTopics: () => void;
+  onOpenFeedback: () => void;
 }
 
 export function SettingsSheet({
@@ -56,10 +63,15 @@ export function SettingsSheet({
   theme,
   systemPrefersDark,
   onThemeChange,
+  mutedTopics,
+  onToggleTopic,
+  onRestoreAllTopics,
+  onOpenFeedback,
 }: SettingsSheetProps) {
   const [runsOpen, setRunsOpen] = useState(false);
 
-  const topics = settings?.watchlistTopics ?? [];
+  const mutedSet = new Set(mutedTopics);
+  const activeCount = WATCHLIST_CATALOG.length - mutedSet.size;
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -323,25 +335,87 @@ export function SettingsSheet({
                 )}
               </section>
 
-              {/* Section 3: Curated Watchlist Topics (read-only in public mode) */}
+              {/* Section 3: Watched Topics (all 12 active by default; users remove what they do not want locally) */}
               <section className="space-y-2.5">
-                <div>
-                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">Watched topics</h2>
-                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                    Curated daily topics tracked across Hacker News, GitHub, Reddit, Bluesky, and last30days-skill.
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">Watched topics</h2>
+                    <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                      All {WATCHLIST_CATALOG.length} radar topics are on by default. Remove anything you do not want in
+                      your feed (saved only in this browser).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[10px] font-medium text-[var(--text-secondary)]">
+                      {activeCount}/{WATCHLIST_CATALOG.length} active
+                    </span>
+                    {mutedSet.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={onRestoreAllTopics}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 font-mono text-[10px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] cursor-pointer"
+                      >
+                        <ArrowCounterClockwise size={11} weight="bold" aria-hidden="true" />
+                        <span>Restore all</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <ul className="grid grid-cols-1 auto-rows-fr gap-2 min-[380px]:grid-cols-2">
-                  {topics.map((topic) => (
-                    <li
-                      key={topic}
-                      className="flex min-h-10 items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[11px] leading-snug text-[var(--text-primary)] break-words [&:last-child:nth-child(odd)]:min-[380px]:col-span-2"
-                    >
-                      {topic}
-                    </li>
-                  ))}
+                  {WATCHLIST_CATALOG.map((topic) => {
+                    const isActive = !mutedSet.has(topic.id);
+                    return (
+                      <li key={topic.id} className="flex">
+                        <button
+                          type="button"
+                          aria-pressed={isActive}
+                          onClick={() => onToggleTopic(topic.id)}
+                          title={isActive ? `Remove ${topic.label} from your feed` : `Add ${topic.label} back to your feed`}
+                          className={[
+                            'group flex min-h-11 w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left font-mono text-[11px] leading-snug transition-colors cursor-pointer',
+                            isActive
+                              ? 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--accent-border)]'
+                              : 'border-dashed border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]',
+                          ].join(' ')}
+                        >
+                          <span className={isActive ? 'break-words' : 'break-words line-through opacity-75'}>
+                            {topic.label}
+                          </span>
+                          {isActive ? (
+                            <X
+                              size={13}
+                              weight="bold"
+                              aria-hidden="true"
+                              className="shrink-0 text-[var(--text-muted)] transition-colors group-hover:text-[var(--accent)]"
+                            />
+                          ) : (
+                            <Plus
+                              size={13}
+                              weight="bold"
+                              aria-hidden="true"
+                              className="shrink-0 text-[var(--accent)]"
+                            />
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-[var(--text-muted)]">
+                  <span>Daily sync rotates through all {WATCHLIST_CATALOG.length} topics automatically.</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onOpenFeedback();
+                    }}
+                    className="font-mono font-semibold text-[var(--accent)] underline decoration-[var(--accent-border)] underline-offset-4 hover:decoration-[var(--accent)] cursor-pointer"
+                  >
+                    Suggest a topic
+                  </button>
+                </div>
               </section>
 
               {/* Section 4: Appearance (Radix RadioGroup: System / Light / Dark) */}

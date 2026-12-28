@@ -1,3 +1,4 @@
+import { sanitizeMutedTopicIds } from '../../shared/watchlist';
 import type { FeedItem, SortMode, TabKey } from './types';
 
 const USER_STATE_KEY = 'waitwhat-user-state-v1';
@@ -20,6 +21,7 @@ export interface UserPreferences {
   pageSize: number;
   globalSimple: boolean;
   pushEnabled: boolean;
+  mutedTopics: string[];
 }
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
@@ -29,6 +31,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   pageSize: 6,
   globalSimple: false,
   pushEnabled: false,
+  mutedTopics: [],
 };
 
 function sanitizeIds(raw: unknown): number[] {
@@ -93,7 +96,8 @@ export function loadUserPreferences(): UserPreferences {
       typeof parsed.globalSimple === 'boolean' ? parsed.globalSimple : DEFAULT_USER_PREFERENCES.globalSimple;
     const pushEnabled =
       typeof parsed.pushEnabled === 'boolean' ? parsed.pushEnabled : DEFAULT_USER_PREFERENCES.pushEnabled;
-    return { activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled };
+    const mutedTopics = sanitizeMutedTopicIds(parsed.mutedTopics);
+    return { activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled, mutedTopics };
   } catch {
     return { ...DEFAULT_USER_PREFERENCES };
   }

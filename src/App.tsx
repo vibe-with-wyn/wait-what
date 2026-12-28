@@ -101,6 +101,7 @@ export function App() {
   const [pageSize, setPageSize] = useState<number>(initialPrefs.pageSize);
   const [page, setPage] = useState(1);
   const [globalSimple, setGlobalSimple] = useState(initialPrefs.globalSimple);
+  const [mutedTopics, setMutedTopics] = useState<string[]>(initialPrefs.mutedTopics);
 
   const [items, setItems] = useState<FeedItem[]>([]);
   const [counts, setCounts] = useState<ItemCounts>(EMPTY_COUNTS);
@@ -211,8 +212,8 @@ export function App() {
 
   // Persist user UI preferences whenever they change so reloads never reset to defaults
   useEffect(() => {
-    saveUserPreferences({ activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled });
-  }, [activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled]);
+    saveUserPreferences({ activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled, mutedTopics });
+  }, [activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled, mutedTopics]);
 
   // Global boot sequence: preload fonts, icons, manifest, SW, and initial feed
   useEffect(() => {
@@ -313,6 +314,7 @@ export function App() {
         includeIds: isSavedTab ? activeState.savedIds : undefined,
         knownIds: isSavedTab || includeKnown ? activeState.knownIds : undefined,
         savedIds: !isSavedTab ? activeState.savedIds : undefined,
+        mutedTopics: mutedTopics.length > 0 ? mutedTopics : undefined,
         q: debouncedQuery,
         sort,
         page: targetPage,
@@ -354,7 +356,7 @@ export function App() {
         }
       }
     },
-    [activeTab, includeKnown, debouncedQuery, sort, pageSize, page, notify]
+    [activeTab, includeKnown, debouncedQuery, sort, pageSize, page, mutedTopics, notify]
   );
 
   const loadSettings = useCallback(async (force = false) => {
@@ -378,6 +380,7 @@ export function App() {
         setPageSize(next.pageSize);
         setGlobalSimple(next.globalSimple);
         setPushEnabled(next.pushEnabled);
+        setMutedTopics(next.mutedTopics);
       } else if (e.key === 'waitwhat-user-state-v1') {
         const nextState = loadUserState();
         userStateRef.current = nextState;
@@ -421,6 +424,18 @@ export function App() {
 
   function handlePageSizeChange(nextSize: number) {
     setPageSize(nextSize);
+    setPage(1);
+  }
+
+  function handleToggleTopic(topicId: string) {
+    setMutedTopics((prev) =>
+      prev.includes(topicId) ? prev.filter((id) => id !== topicId) : [...prev, topicId]
+    );
+    setPage(1);
+  }
+
+  function handleRestoreAllTopics() {
+    setMutedTopics([]);
     setPage(1);
   }
 
@@ -779,6 +794,31 @@ export function App() {
               </div>
             )}
 
+            {/* Active per-browser muted topics indicator */}
+            {mutedTopics.length > 0 && activeTab !== 'saved' && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs text-[var(--text-secondary)]">
+                <span className="font-mono text-[11px]">
+                  Hiding {mutedTopics.length} muted {mutedTopics.length === 1 ? 'topic' : 'topics'} in this browser.
+                </span>
+                <div className="flex items-center gap-3 font-mono text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="text-[var(--text-primary)] underline decoration-[var(--border-strong)] underline-offset-4 hover:text-[var(--accent)] cursor-pointer"
+                  >
+                    Manage topics
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRestoreAllTopics}
+                    className="text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Restore all
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Feed list with modern card-matched skeleton loading */}
             {loadingFeed ? (
               <FeedSkeleton count={3} />
@@ -793,23 +833,36 @@ export function App() {
                     ? 'Nothing matches that. Either it is too niche or nobody invented it yet.'
                     : activeTab === 'saved'
                       ? 'Nothing saved yet. Bookmark cards you swear you will read this weekend.'
-                      : 'You cleared everything. Hit Sync to see what the internet invented in the last 30 days.'}
+                      : mutedTopics.length > 0
+                        ? 'Your muted topics hid every card in this view. Restore topics in Settings to bring them back.'
+                        : 'You cleared everything. Hit Sync to see what the internet invented in the last 30 days.'}
                 </p>
-                {activeTab !== 'saved' && !debouncedQuery && (
+                {activeTab !== 'saved' && !debouncedQuery && mutedTopics.length > 0 ? (
                   <button
                     type="button"
-                    onClick={() => void handleSync()}
-                    disabled={syncing}
+                    onClick={handleRestoreAllTopics}
                     className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] cursor-pointer"
                   >
-                    <ArrowsClockwise
-                      size={15}
-                      weight="bold"
-                      className={syncing ? 'animate-spin' : ''}
-                      aria-hidden="true"
-                    />
-                    <span>{syncing ? 'Syncing now...' : 'Sync live signals'}</span>
+                    <span>Restore all topics</span>
                   </button>
+                ) : (
+                  activeTab !== 'saved' &&
+                  !debouncedQuery && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSync()}
+                      disabled={syncing}
+                      className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] cursor-pointer"
+                    >
+                      <ArrowsClockwise
+                        size={15}
+                        weight="bold"
+                        className={syncing ? 'animate-spin' : ''}
+                        aria-hidden="true"
+                      />
+                      <span>{syncing ? 'Syncing now...' : 'Sync live signals'}</span>
+                    </button>
+                  )
                 )}
               </section>
             ) : (
@@ -896,6 +949,10 @@ export function App() {
                 theme={theme}
                 systemPrefersDark={systemPrefersDark}
                 onThemeChange={setTheme}
+                mutedTopics={mutedTopics}
+                onToggleTopic={handleToggleTopic}
+                onRestoreAllTopics={handleRestoreAllTopics}
+                onOpenFeedback={() => setFeedbackOpen(true)}
               />
             )}
           </Suspense>
