@@ -1,6 +1,7 @@
-const SHELL_CACHE = 'waitwhat-shell-v10';
-const ASSETS_CACHE = 'waitwhat-assets-v1';
-const API_CACHE = 'waitwhat-api-v2';
+const BUILD_ID = '__WW_BUILD_ID__';
+const SHELL_CACHE = `waitwhat-shell-${BUILD_ID}`;
+const ASSETS_CACHE = `waitwhat-assets-${BUILD_ID}`;
+const API_CACHE = `waitwhat-api-${BUILD_ID}`;
 const ALLOWED_CACHES = new Set([SHELL_CACHE, ASSETS_CACHE, API_CACHE]);
 
 const SHELL_ASSETS = [
@@ -22,11 +23,25 @@ async function trimCache(cacheName, maxEntries) {
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
-      .then(() => self.skipWaiting())
+    caches.open(SHELL_CACHE).then((cache) =>
+      Promise.all(
+        SHELL_ASSETS.map((assetPath) =>
+          // Bypass HTTP cache on install so a new SW never caches stale root HTML
+          fetch(new Request(assetPath, { cache: 'reload' }))
+            .then((res) => {
+              if (res.ok) return cache.put(assetPath, res);
+            })
+            .catch(() => {})
+        )
+      )
+    )
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -92,10 +107,10 @@ self.addEventListener('fetch', (event) => {
   // Never cache sync, settings, or push endpoints
   if (url.pathname.startsWith('/api/')) return;
 
-  // HTML navigations: NetworkFirst so deployments roll out immediately, cache fallback offline
+  // HTML navigations: NetworkFirst with cache revalidation so deploys show up immediately
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(new Request(request, { cache: 'no-cache' }))
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
@@ -135,20 +150,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Other shell files (manifest, favicon): StaleWhileRevalidate
+  // Other shell files (manifest, favicon): NetworkFirst with cache fallback
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+    fetch(request)
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
+        }
+        return res;
+      })
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        return new Response('', { status: 503 });
+      })
   );
 });
 

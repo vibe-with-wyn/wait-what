@@ -18,6 +18,7 @@ import { HintTooltip } from './HintTooltip';
 
 interface FeedCardProps {
   item: FeedItem;
+  deferRender?: boolean;
   globalSimple: boolean;
   onMarkStatus: (id: number, status: 'new' | 'known') => void;
   onToggleBookmark: (id: number, next: boolean) => void;
@@ -43,6 +44,7 @@ function formatRelativeTime(iso: string): string {
 
 export const FeedCard = memo(function FeedCard({
   item,
+  deferRender = false,
   globalSimple,
   onMarkStatus,
   onToggleBookmark,
@@ -78,6 +80,7 @@ export const FeedCard = memo(function FeedCard({
     <article
       className={[
         'ww-card group rounded-xl border bg-[var(--bg-surface)] p-5 sm:p-6 transition-colors',
+        deferRender ? 'ww-card-deferred' : '',
         isSimple ? 'border-[var(--sage-border)]' : 'border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
         item.status === 'known' ? 'opacity-70' : '',
       ].join(' ')}

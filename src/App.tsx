@@ -24,7 +24,13 @@ import { TopBar } from './components/TopBar';
 import { useTheme } from './hooks/useTheme';
 import { api, invalidateFeedCache, type ItemsQueryParams } from './lib/api';
 import { preloadWaitWhat } from './lib/preload';
-import { detectPlatform, disableWebPush, enableWebPush, getCurrentPushSubscription } from './lib/pushClient';
+import {
+  detectPlatform,
+  disableWebPush,
+  enableWebPush,
+  getCurrentPushSubscription,
+  watchServiceWorkerUpdates,
+} from './lib/pushClient';
 import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SortMode, SyncRun, TabKey } from './lib/types';
 import {
   applyUserStateToItem,
@@ -115,6 +121,7 @@ export function App() {
   const toastIdRef = useRef(1);
   const skipInitialFetchRef = useRef(false);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const topSentinelRef = useRef<HTMLDivElement | null>(null);
   const feedAbortRef = useRef<AbortController | null>(null);
 
   const notify = useCallback(
@@ -137,6 +144,39 @@ export function App() {
     } else {
       window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
     }
+  }, []);
+
+  // Watch for newly deployed PWA Service Worker updates and prompt with a Refresh button
+  useEffect(() => {
+    return watchServiceWorkerUpdates((applyUpdate) => {
+      notify({
+        title: 'Fresh build ready',
+        text: "A new WaitWhat update just deployed. Refresh so you are not staring at yesterday's code.",
+        tone: 'warning',
+        duration: 60000,
+        action: {
+          label: 'Refresh now',
+          onClick: applyUpdate,
+        },
+      });
+    });
+  }, [notify]);
+
+  // Zero-jank IntersectionObserver for Back-to-Top button (no per-frame React scroll listeners)
+  useEffect(() => {
+    const root = mainScrollRef.current;
+    const sentinel = topSentinelRef.current;
+    if (!root || !sentinel || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setShowScrollTop(!entry.isIntersecting);
+      },
+      { root, threshold: 0 }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
   }, []);
 
   // Track online/offline transitions for PWA status banner
@@ -594,12 +634,14 @@ export function App() {
         />
       )}
 
-      <ScrollPanel
-        className="h-dvh w-full"
-        viewportRef={mainScrollRef}
-        onScroll={(top) => setShowScrollTop(top > 320)}
-      >
-        <div className="min-h-dvh pb-20">
+      <ScrollPanel className="h-dvh w-full" viewportRef={mainScrollRef}>
+        <div className="relative flex min-h-full flex-col">
+          {/* Invisible 320px top sentinel observed by IntersectionObserver for Back-to-Top */}
+          <div
+            ref={topSentinelRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-80"
+          />
           <TopBar
             query={query}
             onQueryChange={handleQueryChange}
@@ -625,7 +667,7 @@ export function App() {
             onToggleIncludeKnown={handleToggleIncludeKnown}
           />
 
-          <main className="mx-auto max-w-4xl px-4 pt-5 sm:px-6">
+          <main className="mx-auto w-full max-w-4xl flex-1 px-4 pt-5 sm:px-6">
             {/* Offline mode notice */}
             {isOffline && (
               <div
@@ -770,10 +812,11 @@ export function App() {
             ) : (
               <>
                 <div className="space-y-4">
-                  {items.map((item) => (
+                  {items.map((item, idx) => (
                     <FeedCard
                       key={item.id}
                       item={item}
+                      deferRender={idx >= 2}
                       globalSimple={globalSimple}
                       onMarkStatus={handleMarkStatus}
                       onToggleBookmark={handleToggleBookmark}
@@ -791,6 +834,12 @@ export function App() {
               </>
             )}
           </main>
+
+          <footer className="mx-auto mt-6 w-full max-w-4xl px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-6">
+            <div className="border-t border-[var(--border-hairline)] px-12 pt-3.5 text-center font-mono text-[11px] text-[var(--text-muted)]">
+              <span>End of the radar · Daily auto-sync {settings?.dailyCronLabel || '08:30 AM (UTC+8)'}</span>
+            </div>
+          </footer>
 
           <ScrollToTopButton visible={showScrollTop} onClick={scrollToTop} />
 

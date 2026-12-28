@@ -56,10 +56,85 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (!('serviceWorker' in navigator)) return null;
   try {
-    return await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    // updateViaCache: 'none' ensures browsers always fetch fresh sw.js on update checks
+    return await navigator.serviceWorker.register('/sw.js', {
+      scope: '/',
+      updateViaCache: 'none',
+    });
   } catch {
     return null;
   }
+}
+
+export function watchServiceWorkerUpdates(onUpdateReady: (applyUpdate: () => void) => void): () => void {
+  if (!('serviceWorker' in navigator)) return () => {};
+
+  let reloading = false;
+  let notified = false;
+  let lastCheckAt = Date.now();
+  const CHECK_INTERVAL_MS = 60 * 1000;
+
+  const triggerReloadOnce = () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  };
+
+  navigator.serviceWorker.addEventListener('controllerchange', triggerReloadOnce);
+
+  const notifyForWaiting = (reg: ServiceWorkerRegistration) => {
+    if (notified || !reg.waiting || !navigator.serviceWorker.controller) return;
+    notified = true;
+    onUpdateReady(() => {
+      if (reg.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      } else {
+        triggerReloadOnce();
+      }
+    });
+  };
+
+  let registration: ServiceWorkerRegistration | null = null;
+  let active = true;
+
+  const handleUpdateFound = () => {
+    const reg = registration;
+    if (!reg || !reg.installing) return;
+    const installing = reg.installing;
+    installing.addEventListener('statechange', () => {
+      if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+        notifyForWaiting(reg);
+      }
+    });
+  };
+
+  void registerServiceWorker().then((reg) => {
+    if (!active || !reg) return;
+    registration = reg;
+    notifyForWaiting(reg);
+    reg.addEventListener('updatefound', handleUpdateFound);
+    // Check immediately on boot in case a newer deploy landed since last visit
+    void reg.update().catch(() => {});
+  });
+
+  const checkForUpdate = () => {
+    if (!registration || document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastCheckAt < CHECK_INTERVAL_MS) return;
+    lastCheckAt = now;
+    void registration.update().catch(() => {});
+  };
+
+  document.addEventListener('visibilitychange', checkForUpdate);
+  window.addEventListener('online', checkForUpdate);
+
+  return () => {
+    active = false;
+    navigator.serviceWorker.removeEventListener('controllerchange', triggerReloadOnce);
+    registration?.removeEventListener('updatefound', handleUpdateFound);
+    document.removeEventListener('visibilitychange', checkForUpdate);
+    window.removeEventListener('online', checkForUpdate);
+  };
 }
 
 export async function getCurrentPushSubscription(): Promise<PushSubscription | null> {
