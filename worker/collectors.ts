@@ -86,7 +86,7 @@ async function fetchGitHubRepos(topics: string[]): Promise<RawSignalInput[]> {
 
   const results: RawSignalInput[] = [];
   await Promise.all(
-    repoQueries.slice(0, 2).map(async (q) => {
+    repoQueries.slice(0, 3).map(async (q) => {
       const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=8`;
       const data = await fetchJsonWithTimeout<{
         items?: Array<{

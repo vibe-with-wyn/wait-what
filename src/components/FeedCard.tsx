@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import * as Switch from '@radix-ui/react-switch';
 import {
   ArrowCounterClockwise,
@@ -13,6 +13,7 @@ import {
   TerminalWindow,
 } from '@phosphor-icons/react';
 import type { FeedCategory, FeedItem } from '../lib/types';
+import { safeHttpUrl } from '../lib/userState';
 import { HintTooltip } from './HintTooltip';
 
 interface FeedCardProps {
@@ -51,7 +52,13 @@ export const FeedCard = memo(function FeedCard({
   const [localOverride, setLocalOverride] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // Sync card back to the global Plain English preference whenever the user flips the global toggle
+  useEffect(() => {
+    setLocalOverride(null);
+  }, [globalSimple]);
+
   const isSimple = localOverride !== null ? localOverride : globalSimple;
+  const safePrimaryUrl = safeHttpUrl(item.primaryUrl);
   const meta = CATEGORY_META[item.category];
   const CategoryIcon = meta.icon;
 
@@ -263,10 +270,10 @@ export const FeedCard = memo(function FeedCard({
             <span>Details</span>
           </button>
 
-          {item.primaryUrl && (
+          {safePrimaryUrl && (
             <HintTooltip label={`Open on ${item.sourcePlatform}`}>
               <a
-                href={item.primaryUrl}
+                href={safePrimaryUrl}
                 target="_blank"
                 rel="noreferrer"
                 aria-label={`Open primary source for ${item.title}`}

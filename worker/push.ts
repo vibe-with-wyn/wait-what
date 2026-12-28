@@ -14,6 +14,30 @@ export interface NotificationPayload {
   tag?: string;
 }
 
+const TEST_PUSH_COOLDOWN_MS = 60 * 1000;
+
+const ALLOWED_PUSH_EXACT_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'push.services.mozilla.com',
+]);
+
+export function isAllowedPushEndpoint(raw: string): boolean {
+  if (!raw || raw.length > 512) return false;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (ALLOWED_PUSH_EXACT_HOSTS.has(host)) return true;
+    if (host.endsWith('.push.apple.com')) return true;
+    if (host.endsWith('.notify.windows.com')) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function getVapidKeys(env: Env): VapidKeys | null {
   const publicKey = env.VAPID_PUBLIC_KEY?.trim();
   const privateKey = env.VAPID_PRIVATE_KEY?.trim();
@@ -28,6 +52,11 @@ async function deliverPush(
   payload: NotificationPayload,
   vapid: VapidKeys
 ): Promise<'sent' | 'expired' | 'failed'> {
+  if (!isAllowedPushEndpoint(row.endpoint)) {
+    await deletePushSubscription(env.DB, row.endpoint);
+    return 'expired';
+  }
+
   const subscription: PushSubscription = {
     endpoint: row.endpoint,
     expirationTime: null,
@@ -60,12 +89,15 @@ async function deliverPush(
       headers: requestPayload.headers,
       body: requestPayload.body,
     });
+    const status = res.status;
+    const ok = res.ok;
+    await res.body?.cancel().catch(() => {});
 
-    if (res.ok || res.status === 201) {
+    if (ok || status === 201) {
       await touchPushSubscription(env.DB, row.endpoint);
       return 'sent';
     }
-    if (res.status === 404 || res.status === 410) {
+    if (status === 404 || status === 410) {
       await deletePushSubscription(env.DB, row.endpoint);
       return 'expired';
     }
@@ -89,6 +121,14 @@ export async function sendPushToEndpoint(
     };
   }
 
+  if (!isAllowedPushEndpoint(endpoint)) {
+    return {
+      sent: 0,
+      failed: 0,
+      note: 'Invalid push endpoint for this browser.',
+    };
+  }
+
   const row = await getPushSubscriptionByEndpoint(env.DB, endpoint);
   if (!row) {
     return {
@@ -96,6 +136,18 @@ export async function sendPushToEndpoint(
       failed: 0,
       note: 'This device is not subscribed yet. Toggle Push notifications ON first.',
     };
+  }
+
+  if (row.last_pushed_at) {
+    const elapsed = Date.now() - new Date(row.last_pushed_at).getTime();
+    if (elapsed >= 0 && elapsed < TEST_PUSH_COOLDOWN_MS) {
+      const secs = Math.max(1, Math.ceil((TEST_PUSH_COOLDOWN_MS - elapsed) / 1000));
+      return {
+        sent: 0,
+        failed: 0,
+        note: `Already pinged this device a moment ago. Wait ~${secs}s before testing again.`,
+      };
+    }
   }
 
   const outcome = await deliverPush(env, row, payload, vapid);
@@ -133,8 +185,10 @@ export async function sendPushToAllDevices(
   let sent = 0;
   let failed = 0;
 
+  // Cap per-sync fan-out within Cloudflare Workers' subrequest budget
+  const batch = subs.slice(0, 40);
   await Promise.all(
-    subs.map(async (row) => {
+    batch.map(async (row) => {
       const outcome = await deliverPush(env, row, payload, vapid);
       if (outcome === 'sent') sent++;
       else failed++;

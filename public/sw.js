@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'waitwhat-shell-v9';
+const SHELL_CACHE = 'waitwhat-shell-v10';
 const ASSETS_CACHE = 'waitwhat-assets-v1';
 const API_CACHE = 'waitwhat-api-v2';
 const ALLOWED_CACHES = new Set([SHELL_CACHE, ASSETS_CACHE, API_CACHE]);
@@ -74,7 +74,17 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(request))
+        .catch(async () => {
+          const cached = await caches.match(request);
+          if (cached) return cached;
+          return new Response(
+            JSON.stringify({ error: 'Offline and this view is not cached yet.' }),
+            {
+              status: 503,
+              headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            }
+          );
+        })
     );
     return;
   }
@@ -93,7 +103,14 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match('/'))
+        .catch(async () => {
+          const cached = await caches.match('/');
+          if (cached) return cached;
+          return new Response('WaitWhat is offline and the app shell is not cached yet.', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          });
+        })
     );
     return;
   }

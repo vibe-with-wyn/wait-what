@@ -127,6 +127,19 @@ export function setItemSavedState(state: UserState, id: number, saved: boolean):
   };
 }
 
+export function safeHttpUrl(raw: string): string {
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
 export function applyUserStateToItem(item: FeedItem, state: UserState): FeedItem {
   return {
     ...item,

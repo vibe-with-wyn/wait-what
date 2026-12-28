@@ -19,6 +19,23 @@ function applyThemeMeta(choice: ThemeChoice): void {
   if (meta) {
     meta.setAttribute('content', choice === 'system' ? 'light dark' : choice);
   }
+
+  // Keep mobile PWA status-bar theme-color aligned with explicit Light/Dark overrides
+  const existingOverride = document.querySelector('meta[name="theme-color"][data-ww-override="true"]');
+  if (choice === 'system') {
+    existingOverride?.remove();
+  } else {
+    const color = choice === 'dark' ? '#111110' : '#F9F8F4';
+    if (existingOverride) {
+      existingOverride.setAttribute('content', color);
+    } else {
+      const el = document.createElement('meta');
+      el.setAttribute('name', 'theme-color');
+      el.setAttribute('data-ww-override', 'true');
+      el.setAttribute('content', color);
+      document.head.appendChild(el);
+    }
+  }
 }
 
 export function useTheme() {

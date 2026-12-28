@@ -56,7 +56,7 @@ export function SplashLoader({ progress, stage, exiting }: SplashLoaderProps) {
           </svg>
         </div>
 
-        <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">WaitWhat</h1>
+        <p className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">WaitWhat</p>
         <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">oh great, another new term</p>
 
         {/* Architectural hairline progress bar (no capsule fill) */}

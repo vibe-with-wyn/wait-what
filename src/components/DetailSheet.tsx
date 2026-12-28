@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Switch from '@radix-ui/react-switch';
 import {
@@ -11,6 +11,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { FeedItem } from '../lib/types';
+import { safeHttpUrl } from '../lib/userState';
 import { HintTooltip } from './HintTooltip';
 import { ScrollPanel } from './ScrollPanel';
 
@@ -33,6 +34,10 @@ export function DetailSheet({
 }: DetailSheetProps) {
   const [localSimple, setLocalSimple] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setLocalSimple(null);
+  }, [globalSimple]);
 
   const isSimple = localSimple !== null ? localSimple : globalSimple;
 
@@ -79,17 +84,15 @@ export function DetailSheet({
                   </Dialog.Title>
                 </div>
 
-                <HintTooltip label="Close" shortcut="Esc" side="left">
-                  <Dialog.Close asChild>
-                    <button
-                      type="button"
-                      aria-label="Close detail sheet"
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <X size={18} weight="bold" aria-hidden="true" />
-                    </button>
-                  </Dialog.Close>
-                </HintTooltip>
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    aria-label="Close detail sheet"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X size={18} weight="bold" aria-hidden="true" />
+                  </button>
+                </Dialog.Close>
               </div>
 
               {/* Mode toggle bar */}
@@ -221,10 +224,13 @@ export function DetailSheet({
                     Cited Threads & Sources
                   </h3>
                   <ul className="space-y-2">
-                    {item.sources.map((src) => (
-                      <li key={src.url}>
+                    {item.sources
+                      .map((src) => ({ ...src, safeUrl: safeHttpUrl(src.url) }))
+                      .filter((src) => src.safeUrl)
+                      .map((src, idx) => (
+                      <li key={`${src.safeUrl}-${idx}`}>
                         <a
-                          href={src.url}
+                          href={src.safeUrl}
                           target="_blank"
                           rel="noreferrer"
                           className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--accent)]"

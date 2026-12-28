@@ -19,7 +19,30 @@ function slugify(category: string, title: string): string {
   return `${category}-${clean || 'item'}`;
 }
 
+export function safeHttpUrl(raw: string): string {
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
 function sanitizeCard(item: NewFeedItemInput): NewFeedItemInput {
+  const cleanSources = (item.sources || [])
+    .map((s) => ({
+      title: stripEmDashes(s.title || '').slice(0, 110),
+      url: safeHttpUrl(s.url || ''),
+      platform: stripEmDashes(s.platform || 'Web'),
+      score: s.score,
+    }))
+    .filter((s) => s.url && s.title)
+    .slice(0, 3);
+
   return {
     ...item,
     slug: slugify(item.category, item.title),
@@ -37,18 +60,10 @@ function sanitizeCard(item: NewFeedItemInput): NewFeedItemInput {
       tldr: stripEmDashes(item.simple.tldr),
     },
     tags: (item.tags || []).map((t) => stripEmDashes(t).slice(0, 28)).filter(Boolean).slice(0, 4),
-    sources: (item.sources || [])
-      .filter((s) => s.url && s.title)
-      .map((s) => ({
-        title: stripEmDashes(s.title).slice(0, 110),
-        url: s.url,
-        platform: stripEmDashes(s.platform || 'Web'),
-        score: s.score,
-      }))
-      .slice(0, 3),
+    sources: cleanSources,
     installCmd: stripEmDashes(item.installCmd || ''),
-    primaryUrl: item.primaryUrl || item.sources?.[0]?.url || '',
-    sourcePlatform: stripEmDashes(item.sourcePlatform || item.sources?.[0]?.platform || 'Web'),
+    primaryUrl: safeHttpUrl(item.primaryUrl || '') || cleanSources[0]?.url || '',
+    sourcePlatform: stripEmDashes(item.sourcePlatform || cleanSources[0]?.platform || 'Web'),
   };
 }
 
@@ -306,7 +321,13 @@ async function runGeminiSynthesis(
     const rawText = textPart?.text;
     if (!rawText) continue;
 
-    const parsed = JSON.parse(rawText) as GeminiCardPayload;
+    let parsed: GeminiCardPayload;
+    try {
+      parsed = JSON.parse(rawText) as GeminiCardPayload;
+    } catch {
+      lastError = `${model}: returned invalid JSON`;
+      continue;
+    }
     if (!Array.isArray(parsed.items)) continue;
 
     return {

@@ -25,7 +25,7 @@ type GuideTab = 'android' | 'ios' | 'desktop';
 function defaultTabForPlatform(platform: PlatformInfo): GuideTab {
   if (platform.isIos) return 'ios';
   if (/Android/i.test(navigator.userAgent || '')) return 'android';
-  return 'android';
+  return 'desktop';
 }
 
 export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
@@ -195,17 +195,15 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
                       Some browsers hide the automatic install prompt. Follow these steps for your device.
                     </p>
                   </div>
-                  <HintTooltip label="Close guide" shortcut="Esc" side="left">
-                    <Dialog.Close asChild>
-                      <button
-                        type="button"
-                        aria-label="Close install guide"
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        <X size={18} weight="bold" aria-hidden="true" />
-                      </button>
-                    </Dialog.Close>
-                  </HintTooltip>
+                  <Dialog.Close asChild>
+                    <button
+                      type="button"
+                      aria-label="Close install guide"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X size={18} weight="bold" aria-hidden="true" />
+                    </button>
+                  </Dialog.Close>
                 </div>
 
                 <Tabs.Root value={guideTab} onValueChange={(v) => setGuideTab(v as GuideTab)}>
