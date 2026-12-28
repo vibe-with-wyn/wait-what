@@ -75,7 +75,7 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
       })}
       <Toast.Viewport
         aria-label="Notifications"
-        className="fixed bottom-4 right-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2 outline-none"
+        className="fixed bottom-4 right-4 z-[80] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2 outline-none"
       />
     </Toast.Provider>
   );

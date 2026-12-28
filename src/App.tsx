@@ -29,10 +29,13 @@ import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SortMode, SyncR
 import {
   applyUserStateToItem,
   applyUserStateToItems,
+  loadUserPreferences,
   loadUserState,
+  saveUserPreferences,
   saveUserState,
   setItemKnownState,
   setItemSavedState,
+  type UserPreferences,
   type UserState,
 } from './lib/userState';
 
@@ -73,22 +76,24 @@ export function App() {
   const [bootProgress, setBootProgress] = useState(10);
   const [bootStage, setBootStage] = useState('Warming up WaitWhat...');
 
-  // Per-browser private state for Got it (knownIds) & Saved (savedIds)
+  // Per-browser private state (Got it & Saved) and persisted UI preferences
   const initialUserState = useMemo(() => loadUserState(), []);
+  const initialPrefs = useMemo(() => loadUserPreferences(), []);
   const userStateRef = useRef<UserState>(initialUserState);
+  const initialPrefsRef = useRef<UserPreferences>(initialPrefs);
 
   const [isOffline, setIsOffline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
 
-  const [activeTab, setActiveTab] = useState<TabKey>('all');
-  const [includeKnown, setIncludeKnown] = useState(false);
+  const [activeTab, setActiveTab] = useState<TabKey>(initialPrefs.activeTab);
+  const [includeKnown, setIncludeKnown] = useState(initialPrefs.includeKnown);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [sort, setSort] = useState<SortMode>('newest');
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [sort, setSort] = useState<SortMode>(initialPrefs.sort);
+  const [pageSize, setPageSize] = useState<number>(initialPrefs.pageSize);
   const [page, setPage] = useState(1);
-  const [globalSimple, setGlobalSimple] = useState(false);
+  const [globalSimple, setGlobalSimple] = useState(initialPrefs.globalSimple);
 
   const [items, setItems] = useState<FeedItem[]>([]);
   const [counts, setCounts] = useState<ItemCounts>(EMPTY_COUNTS);
@@ -102,7 +107,7 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [runs, setRuns] = useState<SyncRun[]>([]);
 
-  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(initialPrefs.pushEnabled);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
 
@@ -157,20 +162,70 @@ export function App() {
     return () => clearTimeout(timer);
   }, [query]);
 
+  // Persist user UI preferences whenever they change so reloads never reset to defaults
+  useEffect(() => {
+    saveUserPreferences({ activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled });
+  }, [activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled]);
+
+  // Keep preferences in sync if changed in another tab
+  useEffect(() => {
+    function onStorage(e: StorageEvent) {
+      if (e.key === 'waitwhat-user-prefs-v1') {
+        const next = loadUserPreferences();
+        setActiveTab(next.activeTab);
+        setIncludeKnown(next.includeKnown);
+        setSort(next.sort);
+        setPageSize(next.pageSize);
+        setGlobalSimple(next.globalSimple);
+        setPushEnabled(next.pushEnabled);
+      } else if (e.key === 'waitwhat-user-state-v1') {
+        userStateRef.current = loadUserState();
+        invalidateFeedCache();
+      }
+    }
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   // Global boot sequence: preload fonts, icons, manifest, SW, and initial feed
   useEffect(() => {
     let active = true;
     const startedAt = performance.now();
 
     void (async () => {
-      const boot = await preloadWaitWhat(DEFAULT_PAGE_SIZE, userStateRef.current, (pct, stage) => {
+      const boot = await preloadWaitWhat(initialPrefsRef.current, userStateRef.current, (pct, stage) => {
         if (!active) return;
         setBootProgress(pct);
         setBootStage(stage);
       });
       if (!active) return;
 
-      setPushEnabled(boot.pushEnabled);
+      if (boot.pushEnabled !== null) {
+        if (
+          !boot.pushEnabled &&
+          initialPrefsRef.current.pushEnabled &&
+          typeof Notification !== 'undefined' &&
+          Notification.permission === 'granted'
+        ) {
+          // User previously opted in and permission is still granted: silently restore dropped push subscription
+          void enableWebPush(platform.deviceLabel)
+            .then(() => {
+              if (active) setPushEnabled(true);
+            })
+            .catch(() => {
+              if (active) setPushEnabled(false);
+            });
+        } else {
+          setPushEnabled(boot.pushEnabled);
+        }
+      } else {
+        // SW check timed out during splash: reconcile real browser subscription in the background
+        void getCurrentPushSubscription()
+          .then((sub) => {
+            if (active) setPushEnabled(Boolean(sub));
+          })
+          .catch(() => {});
+      }
 
       if (boot.initialFeed) {
         setItems(boot.initialFeed.items);
@@ -721,7 +776,6 @@ export function App() {
             )}
           </main>
 
-          <InstallWidget platform={platform} onNotify={notify} />
           <ScrollToTopButton visible={showScrollTop} onClick={scrollToTop} />
 
           <Suspense fallback={null}>
@@ -756,10 +810,12 @@ export function App() {
               />
             )}
           </Suspense>
-
-          <ToastStack toasts={toasts} onDismiss={dismissToast} />
         </div>
       </ScrollPanel>
+
+      {/* Global overlays rendered outside ScrollPanel so they stay accessible even during SplashLoader */}
+      <InstallWidget platform={platform} onNotify={notify} />
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </Tooltip.Provider>
   );
 }

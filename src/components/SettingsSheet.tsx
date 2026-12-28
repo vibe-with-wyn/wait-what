@@ -64,10 +64,10 @@ export function SettingsSheet({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="ww-overlay fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px]" />
+        <Dialog.Overlay className="ww-overlay fixed inset-0 z-[64] bg-black/55 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="ww-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
+          className="ww-sheet fixed inset-x-0 bottom-0 z-[65] flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
         >
           <ScrollPanel className="max-h-[90dvh] w-full" viewportClassName="max-h-[90dvh]">
             <div className="space-y-6 p-6 pr-8 sm:p-7 sm:pr-9">
@@ -334,11 +334,11 @@ export function SettingsSheet({
                   </p>
                 </div>
 
-                <ul className="flex flex-wrap gap-2">
+                <ul className="grid grid-cols-1 auto-rows-fr gap-2 min-[380px]:grid-cols-2">
                   {topics.map((topic) => (
                     <li
                       key={topic}
-                      className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)]"
+                      className="flex min-h-10 items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[11px] leading-snug text-[var(--text-primary)] break-words [&:last-child:nth-child(odd)]:min-[380px]:col-span-2"
                     >
                       {topic}
                     </li>
