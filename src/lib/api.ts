@@ -156,12 +156,21 @@ export const api = {
 
   getItem: (id: number) => apiFetch<{ item: FeedItem }>(`/api/items/${id}`),
 
-  syncNow: async () => {
-    const res = await apiFetch<SyncResponse>('/api/sync', {
+  syncNow: async (): Promise<SyncResponse> => {
+    const res = await fetch('/api/sync', {
       method: 'POST',
+      credentials: 'same-origin',
     });
+    const data = (await res.json().catch(() => ({}))) as SyncResponse & { error?: string };
+    if (res.status === 429 && data.limitReached) {
+      settingsCache = null;
+      return data;
+    }
+    if (!res.ok) {
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
     invalidateAllClientCaches();
-    return res;
+    return data;
   },
 
   getSettings: async (opts: { force?: boolean } = {}): Promise<SettingsResponse> => {

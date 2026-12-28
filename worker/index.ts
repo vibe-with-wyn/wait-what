@@ -10,14 +10,17 @@ import {
   getItemById,
   getItemCounts,
   getItemsEtagSeed,
+  getManualSyncUsageToday,
   getSetting,
   getUnprocessedSignals,
   getWatchlistTopics,
   hasRunningSync,
+  incrementManualSyncUsageToday,
   insertFeedItem,
   listItems,
   listRecentSyncRuns,
   markSignalsProcessed,
+  MAX_MANUAL_SYNCS_PER_DAY,
   pruneOldData,
   recordGeminiHealth,
   savePushSubscription,
@@ -30,6 +33,8 @@ import type { Env, FeedItem, GeminiStatus, RawSignalInput } from './types';
 
 const MANUAL_SYNC_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes (protects public free-tier Gemini & GitHub quotas)
 const COLLECTOR_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes (protects GitHub 10 req/min Search limit)
+const DAILY_SYNC_LIMIT_MESSAGE =
+  'Easy on the Sync button. Manual sync is capped at twice a day so nobody burns through the free Gemini tier by noon. Auto-sync still runs at 08:30 AM, and your two clicks reset at midnight (UTC+8).';
 
 function json(
   data: unknown,
@@ -76,14 +81,18 @@ async function runSyncPipeline(
   collectFromWeb: boolean
 ): Promise<{
   ok: boolean;
+  limitReached?: boolean;
   mode: 'gemini' | 'heuristic';
   geminiStatus: GeminiStatus;
   signalsCollected: number;
   itemsCreated: number;
   pushSent: number;
+  manualSyncsToday: number;
+  manualSyncLimit: number;
   note: string;
 }> {
   await ensureSeeded(env.DB);
+  let manualUsage = await getManualSyncUsageToday(env.DB);
 
   // Guard 1: Prevent overlapping concurrent syncs from double-spending Gemini & GitHub quotas
   if (await hasRunningSync(env.DB)) {
@@ -95,11 +104,30 @@ async function runSyncPipeline(
       signalsCollected: 0,
       itemsCreated: 0,
       pushSent: 0,
+      manualSyncsToday: manualUsage.used,
+      manualSyncLimit: manualUsage.limit,
       note: 'A sync is already running. Give it a few seconds.',
     };
   }
 
-  // Guard 2: Public manual sync 30-minute cooldown when no pending signals exist (protects free-tier limits)
+  // Guard 2: Hard daily cap of 2 manual syncs per UTC+8 day to protect the free Gemini tier
+  if (sourceMode === 'manual' && manualUsage.remaining <= 0) {
+    const current = await getAppSettings(env.DB, env);
+    return {
+      ok: false,
+      limitReached: true,
+      mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
+      geminiStatus: current.geminiStatus,
+      signalsCollected: 0,
+      itemsCreated: 0,
+      pushSent: 0,
+      manualSyncsToday: manualUsage.used,
+      manualSyncLimit: manualUsage.limit,
+      note: DAILY_SYNC_LIMIT_MESSAGE,
+    };
+  }
+
+  // Guard 3: Public manual sync 30-minute cooldown when no pending signals exist (spreads out the 2 daily clicks)
   if (sourceMode === 'manual') {
     const [lastSyncAt, pendingNow, current] = await Promise.all([
       getSetting(env.DB, 'last_sync_at'),
@@ -117,13 +145,18 @@ async function runSyncPipeline(
           signalsCollected: 0,
           itemsCreated: 0,
           pushSent: 0,
-          note: `Already synced recently. Wait ~${minsLeft}m to protect the shared free Gemini & GitHub limits.`,
+          manualSyncsToday: manualUsage.used,
+          manualSyncLimit: manualUsage.limit,
+          note: `You just synced. Wait ~${minsLeft}m before spending another click, the free Gemini key is doing its best.`,
         };
       }
     }
   }
 
   const runId = await createSyncRun(env.DB, sourceMode);
+  if (sourceMode === 'manual') {
+    manualUsage = await incrementManualSyncUsageToday(env.DB);
+  }
 
   try {
     let signalsCollected = 0;
@@ -161,6 +194,8 @@ async function runSyncPipeline(
         signalsCollected,
         itemsCreated: 0,
         pushSent: 0,
+        manualSyncsToday: manualUsage.used,
+        manualSyncLimit: MAX_MANUAL_SYNCS_PER_DAY,
         note,
       };
     }
@@ -219,6 +254,8 @@ async function runSyncPipeline(
       signalsCollected: signalsCollected || pending.length,
       itemsCreated: created.length,
       pushSent,
+      manualSyncsToday: manualUsage.used,
+      manualSyncLimit: MAX_MANUAL_SYNCS_PER_DAY,
       note: finalNote,
     };
   } catch (err) {
@@ -326,10 +363,10 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     return json({ item });
   }
 
-  // Manual sync route (guarded by concurrent lock + 30-min public cooldown)
+  // Manual sync route (guarded by concurrent lock + 2/day UTC+8 cap + 30-min cooldown)
   if (pathname === '/api/sync' && method === 'POST') {
     const result = await runSyncPipeline(env, 'manual', true);
-    return json(result);
+    return json(result, result.limitReached ? 429 : 200);
   }
 
   // Read-only settings & recent sync runs
