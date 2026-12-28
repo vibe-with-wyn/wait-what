@@ -475,6 +475,11 @@
   display: none;
 }
 
+/* Post-interaction form validation cues (Modern Web Guidance) */
+.ww-field-input:user-invalid {
+  border-color: var(--accent);
+}
+
 /* Radix Tooltip, Select, and Collapsible transitions */
 @keyframes wwPopIn {
   from {
