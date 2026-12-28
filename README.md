@@ -27,6 +27,10 @@ I built **WaitWhat** so I can stay updated on recent topics, stacks, skills, and
 
 React, Tailwind CSS, Radix UI, Phosphor Icons, Cloudflare Workers, Cloudflare D1 (SQLite), Cron Triggers, WebCrypto Web Push, and Gemini 3.8 Flash free tier.
 
+## Contributing
+
+Found a bug or want to fix something yourself? Read [CONTRIBUTING.md](./CONTRIBUTING.md) first so your PR does not get stuck in limbo (yes, the no-sparkle and no-em-dash rules are real).
+
 ## Setup & Deployment
 
 All local dev steps, Cloudflare $0 deployment instructions, iPhone Home Screen push setup, and the optional `last30days-skill` GitHub Action live in **[SETUP.md](./SETUP.md)**.
