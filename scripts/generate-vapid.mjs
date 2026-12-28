@@ -27,7 +27,6 @@ function generateVapidKeys() {
 }
 
 const keys = generateVapidKeys();
-const sessionSecret = crypto.randomBytes(32).toString('hex');
 const ingestSecret = crypto.randomBytes(24).toString('hex');
 
 if (process.argv.includes('--write-dev-vars')) {
@@ -36,8 +35,6 @@ if (process.argv.includes('--write-dev-vars')) {
     console.log('.dev.vars already exists. Printing fresh VAPID keys below without overwriting.');
   } else {
     const content = [
-      'APP_PIN=1234',
-      `SESSION_SECRET=${sessionSecret}`,
       'GEMINI_API_KEY=',
       `VAPID_PUBLIC_KEY=${keys.publicKey}`,
       `VAPID_PRIVATE_KEY=${keys.privateKey}`,
@@ -46,7 +43,7 @@ if (process.argv.includes('--write-dev-vars')) {
       '',
     ].join('\n');
     fs.writeFileSync(devVarsPath, content, 'utf8');
-    console.log('Created .dev.vars with local VAPID keys, SESSION_SECRET, INGEST_SECRET, and default APP_PIN=1234.');
+    console.log('Created .dev.vars with local VAPID keys and INGEST_SECRET.');
   }
 }
 

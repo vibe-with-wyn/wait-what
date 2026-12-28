@@ -1,6 +1,6 @@
 # WaitWhat
 
-A personal radar for new agent skills, stacks, terms, and IT drama, minus the hype.
+An open radar for new agent skills, stacks, terms, and IT drama, minus the hype.
 
 ## Why I built this
 
@@ -20,8 +20,8 @@ I built **WaitWhat** so I can stay updated on recent topics, stacks, skills, and
 
 - I stop nodding along when someone drops a brand-new term invented last Tuesday.
 - I spot genuinely useful agent skills and stacks early, and skip the weekend wrappers that will be abandoned by next Friday.
-- Clicking **Got it** hides topics I already understand and tells future syncs to stop repeating them.
-- A quick PIN lock keeps strangers from touching my feed or burning my free quota.
+- Clicking **Got it** or **Save** stays private in your own browser, so anyone can use the feed without messing with anyone else's list.
+- No login form and no PIN wall. Built-in sync cooldowns keep the free tier standing even when friends poke the Sync button.
 
 ## Stack (boring and $0 on purpose)
 

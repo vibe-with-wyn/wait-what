@@ -1,10 +1,9 @@
-import { api, UnauthorizedError } from './api';
+import { api } from './api';
 import { getCurrentPushSubscription, registerServiceWorker } from './pushClient';
 import type { AppSettings, FeedItem, ItemCounts, PaginationMeta, SyncRun } from './types';
+import { applyUserStateToItem, applyUserStateToItems, type UserState } from './userState';
 
 export interface BootResult {
-  authenticated: boolean;
-  usingDefaultPin: boolean;
   pushEnabled: boolean;
   initialFeed?: {
     items: FeedItem[];
@@ -71,9 +70,10 @@ async function preloadManifest(): Promise<void> {
 
 export async function preloadWaitWhat(
   pageSize: number,
+  userState: UserState,
   onProgress: (percent: number, stage: string) => void
 ): Promise<BootResult> {
-  onProgress(18, 'Loading fonts, icons, and offline shell...');
+  onProgress(22, 'Loading fonts, icons, and offline shell...');
 
   // Stage 1: Load fonts, core PWA icons, manifest, and Service Worker in parallel
   const [, , , , swResult] = await Promise.all([
@@ -89,50 +89,35 @@ export async function preloadWaitWhat(
   ]);
 
   const pushEnabled = Boolean(swResult);
-  onProgress(54, 'Checking your clearance...');
 
-  // Stage 2: Check PIN session
-  let authenticated = false;
-  let usingDefaultPin = false;
-  try {
-    const session = await api.checkSession();
-    authenticated = session.authenticated;
-    usingDefaultPin = session.usingDefaultPin;
-  } catch {
-    authenticated = false;
-  }
-
-  if (!authenticated) {
-    onProgress(100, 'Ready for your PIN.');
-    return { authenticated: false, usingDefaultPin, pushEnabled };
-  }
-
-  // Stage 3: Preload Page 1 feed, settings, and any notification deep-linked item
-  onProgress(78, 'Pulling the latest tech chatter...');
+  // Stage 2: Preload Page 1 feed, settings, and any notification deep-linked item
+  onProgress(68, 'Pulling the latest tech chatter...');
   const urlItemId = Number(new URLSearchParams(window.location.search).get('item') || 0);
 
   try {
     const [feedRes, settingsRes, deepLinkRes] = await Promise.all([
-      api.getItems({ page: 1, pageSize }),
+      api.getItems({
+        page: 1,
+        pageSize,
+        excludeIds: userState.knownIds,
+        savedIds: userState.savedIds,
+      }),
       api.getSettings(),
       urlItemId > 0 ? api.getItem(urlItemId).catch(() => null) : Promise.resolve(null),
     ]);
 
     onProgress(100, 'Ready.');
     return {
-      authenticated: true,
-      usingDefaultPin,
       pushEnabled,
-      initialFeed: feedRes,
+      initialFeed: {
+        ...feedRes,
+        items: applyUserStateToItems(feedRes.items, userState),
+      },
       initialSettings: settingsRes,
-      deepLinkedItem: deepLinkRes?.item ?? null,
+      deepLinkedItem: deepLinkRes?.item ? applyUserStateToItem(deepLinkRes.item, userState) : null,
     };
-  } catch (err) {
-    if (err instanceof UnauthorizedError) {
-      onProgress(100, 'Session expired.');
-      return { authenticated: false, usingDefaultPin, pushEnabled };
-    }
+  } catch {
     onProgress(100, 'Ready.');
-    return { authenticated: true, usingDefaultPin, pushEnabled };
+    return { pushEnabled };
   }
 }

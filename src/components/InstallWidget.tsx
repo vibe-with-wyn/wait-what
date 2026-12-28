@@ -274,8 +274,8 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
                           4
                         </span>
                         <span>
-                          Open WaitWhat from your home screen or app drawer, enter your PIN once, and turn on Push
-                          notifications in Settings.
+                          Open WaitWhat from your home screen or app drawer, open Settings, and turn on Push
+                          notifications.
                         </span>
                       </li>
                     </ol>
@@ -316,8 +316,8 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
                           4
                         </span>
                         <span>
-                          Close Safari and open WaitWhat from the new Home Screen icon. Enter your PIN, open Settings,
-                          and switch Push notifications on.
+                          Close Safari and open WaitWhat from the new Home Screen icon, open Settings, and switch Push
+                          notifications on.
                         </span>
                       </li>
                     </ol>

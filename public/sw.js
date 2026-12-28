@@ -1,6 +1,6 @@
-const SHELL_CACHE = 'waitwhat-shell-v6';
+const SHELL_CACHE = 'waitwhat-shell-v7';
 const ASSETS_CACHE = 'waitwhat-assets-v1';
-const API_CACHE = 'waitwhat-api-v1';
+const API_CACHE = 'waitwhat-api-v2';
 const ALLOWED_CACHES = new Set([SHELL_CACHE, ASSETS_CACHE, API_CACHE]);
 
 const SHELL_ASSETS = [
@@ -79,7 +79,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never cache auth, sync, or push endpoints
+  // Never cache sync, settings, or push endpoints
   if (url.pathname.startsWith('/api/')) return;
 
   // HTML navigations: NetworkFirst so deployments roll out immediately, cache fallback offline

@@ -1,13 +1,4 @@
-import {
-  buildSessionCookie,
-  clearSessionCookie,
-  createSessionToken,
-  extractSessionToken,
-  getExpectedPin,
-  verifyIngestSecret,
-  verifyPin,
-  verifySessionToken,
-} from './auth';
+import { verifyIngestSecret } from './auth';
 import { collectLiveSignals } from './collectors';
 import {
   createSyncRun,
@@ -19,7 +10,6 @@ import {
   getItemById,
   getItemCounts,
   getItemsEtagSeed,
-  getKnownTitles,
   getSetting,
   getUnprocessedSignals,
   getWatchlistTopics,
@@ -32,14 +22,13 @@ import {
   recordGeminiHealth,
   savePushSubscription,
   setSetting,
-  updateItemState,
   upsertRawSignals,
 } from './db';
-import { sendPushToAllDevices } from './push';
+import { sendPushToAllDevices, sendPushToEndpoint } from './push';
 import { synthesizeSignals } from './summarizer';
 import type { Env, FeedItem, GeminiStatus, RawSignalInput } from './types';
 
-const MANUAL_SYNC_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
+const MANUAL_SYNC_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes (protects public free-tier Gemini & GitHub quotas)
 const COLLECTOR_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes (protects GitHub 10 req/min Search limit)
 
 function json(
@@ -64,6 +53,21 @@ async function readJsonBody<T>(request: Request): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+function parseIdCsv(raw: string | null, max = 500): number[] {
+  if (!raw) return [];
+  const ids = new Set<number>();
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    if (!/^\d+$/.test(trimmed)) continue;
+    const n = Number(trimmed);
+    if (Number.isSafeInteger(n) && n > 0 && n <= 2147483647) {
+      ids.add(n);
+      if (ids.size >= max) break;
+    }
+  }
+  return Array.from(ids).sort((a, b) => a - b);
 }
 
 async function runSyncPipeline(
@@ -95,7 +99,7 @@ async function runSyncPipeline(
     };
   }
 
-  // Guard 2: Manual sync 5-minute cooldown when no pending signals exist (protects free-tier limits)
+  // Guard 2: Public manual sync 30-minute cooldown when no pending signals exist (protects free-tier limits)
   if (sourceMode === 'manual') {
     const [lastSyncAt, pendingNow, current] = await Promise.all([
       getSetting(env.DB, 'last_sync_at'),
@@ -113,7 +117,7 @@ async function runSyncPipeline(
           signalsCollected: 0,
           itemsCreated: 0,
           pushSent: 0,
-          note: `Already synced moments ago. Wait ~${minsLeft}m to protect your free Gemini & GitHub limits.`,
+          note: `Already synced recently. Wait ~${minsLeft}m to protect the shared free Gemini & GitHub limits.`,
         };
       }
     }
@@ -161,12 +165,9 @@ async function runSyncPipeline(
       };
     }
 
-    const [knownTitles, existingTitles] = await Promise.all([
-      getKnownTitles(env.DB),
-      getExistingTitles(env.DB),
-    ]);
+    const existingTitles = await getExistingTitles(env.DB);
 
-    const synth = await synthesizeSignals(pending, knownTitles, existingTitles, env);
+    const synth = await synthesizeSignals(pending, [], existingTitles, env);
     await recordGeminiHealth(env.DB, {
       status: synth.geminiStatus,
       message: synth.geminiStatusMessage,
@@ -201,7 +202,7 @@ async function runSyncPipeline(
     const finalNote =
       created.length > 0
         ? `${synth.note} Added ${created.length} card(s)${pushSent > 0 ? `, pushed to ${pushSent} device(s)` : ''}.`
-        : 'Synced live signals, but no brand-new cards beat your existing feed.';
+        : 'Synced live signals, but no brand-new cards beat the existing feed.';
 
     await finishSyncRun(env.DB, runId, {
       status: synth.geminiStatus === 'quota_exceeded' ? 'quota_exceeded' : 'ok',
@@ -243,34 +244,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     return json({ ok: true, app: 'WaitWhat' });
   }
 
-  // Auth routes
-  if (pathname === '/api/auth/session' && method === 'GET') {
-    const token = extractSessionToken(request);
-    const authenticated = await verifySessionToken(token, env);
-    return json({
-      authenticated,
-      usingDefaultPin: getExpectedPin(env) === '1234',
-    });
-  }
-
-  if (pathname === '/api/auth/unlock' && method === 'POST') {
-    const body = await readJsonBody<{ pin?: string }>(request);
-    if (!body?.pin || !verifyPin(body.pin, env)) {
-      return json({ error: 'Wrong PIN. Nice try.' }, 401);
-    }
-    const { token, expiresAt } = await createSessionToken(env);
-    return json(
-      { ok: true, token, expiresAt },
-      200,
-      { 'Set-Cookie': buildSessionCookie(token, request) }
-    );
-  }
-
-  if (pathname === '/api/auth/lock' && method === 'POST') {
-    return json({ ok: true }, 200, { 'Set-Cookie': clearSessionCookie(request) });
-  }
-
-  // External ingest endpoint for optional GitHub Actions last30days-skill workflow
+  // Protected ingest endpoint for daily GitHub Actions last30days-skill workflow
   if (pathname === '/api/ingest' && method === 'POST') {
     if (!verifyIngestSecret(request, env)) {
       return json({ error: 'Invalid or missing X-Ingest-Secret.' }, 401);
@@ -285,13 +259,6 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     return json({ ok: true, inserted, syncResult });
   }
 
-  // Everything below requires valid PIN session
-  const sessionToken = extractSessionToken(request);
-  const isAuthed = await verifySessionToken(sessionToken, env);
-  if (!isAuthed) {
-    return json({ error: 'Unauthorized. Unlock with your PIN first.' }, 401);
-  }
-
   await ensureSeeded(env.DB);
 
   // Feed routes (ETag + 304 Not Modified support saves bandwidth & CPU on repeated reads)
@@ -299,6 +266,16 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const category = url.searchParams.get('category') || undefined;
     const savedOnly = url.searchParams.get('saved') === '1';
     const includeKnown = url.searchParams.get('includeKnown') === '1';
+    const excludeIds = parseIdCsv(url.searchParams.get('excludeIds'));
+    const includeIds = parseIdCsv(url.searchParams.get('includeIds'));
+    const knownIdsParam = url.searchParams.has('knownIds')
+      ? parseIdCsv(url.searchParams.get('knownIds'))
+      : excludeIds;
+    const savedIdsParam = url.searchParams.has('savedIds')
+      ? parseIdCsv(url.searchParams.get('savedIds'))
+      : savedOnly
+        ? includeIds
+        : [];
     const query = url.searchParams.get('q') || undefined;
     const sortParam = url.searchParams.get('sort');
     const sort = sortParam === 'popular' ? 'popular' : 'newest';
@@ -322,12 +299,17 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
         category,
         savedOnly,
         includeKnown,
+        excludeIds,
+        includeIds,
         query,
         sort,
         page: Number.isFinite(page) ? page : 1,
         pageSize: Number.isFinite(pageSize) ? pageSize : 6,
       }),
-      getItemCounts(env.DB),
+      getItemCounts(env.DB, {
+        knownIds: knownIdsParam,
+        savedIds: savedIdsParam,
+      }),
     ]);
     return json(
       { items: result.items, pagination: result.pagination, counts },
@@ -344,24 +326,13 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     return json({ item });
   }
 
-  if (itemMatch && method === 'PATCH') {
-    const id = Number(itemMatch[1]);
-    const body = await readJsonBody<{ status?: 'new' | 'known'; bookmarked?: boolean }>(request);
-    if (!body) return json({ error: 'Invalid JSON body.' }, 400);
-
-    const updated = await updateItemState(env.DB, id, body);
-    if (!updated) return json({ error: 'Card not found.' }, 404);
-    const counts = await getItemCounts(env.DB);
-    return json({ item: updated, counts });
-  }
-
-  // Manual sync route
+  // Manual sync route (guarded by concurrent lock + 30-min public cooldown)
   if (pathname === '/api/sync' && method === 'POST') {
     const result = await runSyncPipeline(env, 'manual', true);
     return json(result);
   }
 
-  // Settings routes
+  // Read-only settings & recent sync runs
   if (pathname === '/api/settings' && method === 'GET') {
     const [settings, runs] = await Promise.all([
       getAppSettings(env.DB, env),
@@ -370,22 +341,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     return json({ settings, runs });
   }
 
-  if (pathname === '/api/settings' && method === 'PUT') {
-    const body = await readJsonBody<{ watchlistTopics?: string[] }>(request);
-    const cleaned = (body?.watchlistTopics || [])
-      .map((t) => String(t).trim().slice(0, 80))
-      .filter(Boolean)
-      .slice(0, 12);
-
-    if (cleaned.length === 0) {
-      return json({ error: 'Keep at least one watched topic.' }, 400);
-    }
-    await setSetting(env.DB, 'watchlist_topics', JSON.stringify(cleaned));
-    const settings = await getAppSettings(env.DB, env);
-    return json({ settings });
-  }
-
-  // Push routes
+  // Push routes (per-device subscriptions & device-scoped test push)
   if (pathname === '/api/push/vapid-key' && method === 'GET') {
     return json({ publicKey: env.VAPID_PUBLIC_KEY?.trim() || '' });
   }
@@ -425,7 +381,15 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   }
 
   if (pathname === '/api/push/test' && method === 'POST') {
-    const res = await sendPushToAllDevices(env, {
+    const body = await readJsonBody<{ endpoint?: string }>(request);
+    const endpoint = body?.endpoint?.trim();
+    if (!endpoint) {
+      return json(
+        { error: 'Missing push endpoint for this device. Enable push notifications first.' },
+        400
+      );
+    }
+    const res = await sendPushToEndpoint(env, endpoint, {
       title: 'WaitWhat: alerts actually work',
       body: 'Tomorrow at 08:30 AM I will only bother you if something new is worth reading.',
       url: '/',

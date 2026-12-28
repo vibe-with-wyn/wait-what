@@ -43,7 +43,7 @@ WaitWhat has a few strict rules so the app does not drift into generic AI templa
 ## Pull request checklist
 
 - `npm run typecheck` and `npm run build` pass cleanly.
-- No secrets, API keys, PINs, or `.dev.vars` files are included in the diff.
+- No secrets, API keys, or `.dev.vars` files are included in the diff.
 - No em dashes, `rounded-full` capsules, or sparkle icons were added.
 - If you changed static assets or Service Worker caching behavior, bump `SHELL_CACHE` in `public/sw.js`.
 - Include a short summary of what changed and how you tested it in the PR description.

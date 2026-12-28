@@ -1,12 +1,6 @@
 # Copy this file to .dev.vars for local development.
 # In production, set these using: npx wrangler secret put <KEY>
 
-# Personal PIN to unlock WaitWhat (change this before deploying!)
-APP_PIN=1234
-
-# Random secret used to sign 30-day device session tokens
-SESSION_SECRET=replace-with-a-long-random-hex-string
-
 # Free Gemini API key from https://aistudio.google.com/apikey
 GEMINI_API_KEY=
 
