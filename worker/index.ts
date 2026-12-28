@@ -14,8 +14,6 @@ import {
   getSetting,
   getUnprocessedSignals,
   getWatchlistTopics,
-  hasRunningSync,
-  incrementManualSyncUsageToday,
   insertFeedItem,
   listItems,
   listRecentSyncRuns,
@@ -23,11 +21,14 @@ import {
   MAX_MANUAL_SYNCS_PER_DAY,
   pruneOldData,
   recordGeminiHealth,
+  releaseSyncLease,
   savePushSubscription,
   setSetting,
+  tryAcquireSyncLease,
+  tryClaimManualSyncSlot,
   upsertRawSignals,
 } from './db';
-import { sendPushToAllDevices, sendPushToEndpoint } from './push';
+import { isAllowedPushEndpoint, sendPushToAllDevices, sendPushToEndpoint } from './push';
 import { synthesizeSignals } from './summarizer';
 import type { Env, FeedItem, GeminiStatus, RawSignalInput } from './types';
 
@@ -75,6 +76,13 @@ function parseIdCsv(raw: string | null, max = 500): number[] {
   return Array.from(ids).sort((a, b) => a - b);
 }
 
+async function shortHashHex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest).slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 async function runSyncPipeline(
   env: Env,
   sourceMode: 'manual' | 'cron' | 'ingest',
@@ -94,8 +102,9 @@ async function runSyncPipeline(
   await ensureSeeded(env.DB);
   let manualUsage = await getManualSyncUsageToday(env.DB);
 
-  // Guard 1: Prevent overlapping concurrent syncs from double-spending Gemini & GitHub quotas
-  if (await hasRunningSync(env.DB)) {
+  // Guard 1: Atomic sync lease prevents concurrent bursts from double-spending Gemini & GitHub quotas
+  const leaseAcquired = await tryAcquireSyncLease(env.DB);
+  if (!leaseAcquired) {
     const current = await getAppSettings(env.DB, env);
     return {
       ok: true,
@@ -110,36 +119,56 @@ async function runSyncPipeline(
     };
   }
 
-  // Guard 2: Hard daily cap of 2 manual syncs per UTC+8 day to protect the free Gemini tier
-  if (sourceMode === 'manual' && manualUsage.remaining <= 0) {
-    const current = await getAppSettings(env.DB, env);
-    return {
-      ok: false,
-      limitReached: true,
-      mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
-      geminiStatus: current.geminiStatus,
-      signalsCollected: 0,
-      itemsCreated: 0,
-      pushSent: 0,
-      manualSyncsToday: manualUsage.used,
-      manualSyncLimit: manualUsage.limit,
-      note: DAILY_SYNC_LIMIT_MESSAGE,
-    };
-  }
+  try {
+    // Guard 2: Hard daily cap of 2 manual syncs per UTC+8 day to protect the free Gemini tier
+    if (sourceMode === 'manual' && manualUsage.remaining <= 0) {
+      const current = await getAppSettings(env.DB, env);
+      return {
+        ok: false,
+        limitReached: true,
+        mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
+        geminiStatus: current.geminiStatus,
+        signalsCollected: 0,
+        itemsCreated: 0,
+        pushSent: 0,
+        manualSyncsToday: manualUsage.used,
+        manualSyncLimit: manualUsage.limit,
+        note: DAILY_SYNC_LIMIT_MESSAGE,
+      };
+    }
 
-  // Guard 3: Public manual sync 30-minute cooldown when no pending signals exist (spreads out the 2 daily clicks)
-  if (sourceMode === 'manual') {
-    const [lastSyncAt, pendingNow, current] = await Promise.all([
-      getSetting(env.DB, 'last_sync_at'),
-      getUnprocessedSignals(env.DB, 1),
-      getAppSettings(env.DB, env),
-    ]);
-    if (lastSyncAt && pendingNow.length === 0) {
-      const elapsedMs = Date.now() - new Date(lastSyncAt).getTime();
-      if (elapsedMs >= 0 && elapsedMs < MANUAL_SYNC_COOLDOWN_MS) {
-        const minsLeft = Math.max(1, Math.ceil((MANUAL_SYNC_COOLDOWN_MS - elapsedMs) / 60000));
+    // Guard 3: Public manual sync 30-minute cooldown when no pending signals exist (spreads out the 2 daily clicks)
+    if (sourceMode === 'manual') {
+      const [lastSyncAt, pendingNow, current] = await Promise.all([
+        getSetting(env.DB, 'last_sync_at'),
+        getUnprocessedSignals(env.DB, 1),
+        getAppSettings(env.DB, env),
+      ]);
+      if (lastSyncAt && pendingNow.length === 0) {
+        const elapsedMs = Date.now() - new Date(lastSyncAt).getTime();
+        if (elapsedMs >= 0 && elapsedMs < MANUAL_SYNC_COOLDOWN_MS) {
+          const minsLeft = Math.max(1, Math.ceil((MANUAL_SYNC_COOLDOWN_MS - elapsedMs) / 60000));
+          return {
+            ok: true,
+            mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
+            geminiStatus: current.geminiStatus,
+            signalsCollected: 0,
+            itemsCreated: 0,
+            pushSent: 0,
+            manualSyncsToday: manualUsage.used,
+            manualSyncLimit: manualUsage.limit,
+            note: `You just synced. Wait ~${minsLeft}m before spending another click, the free Gemini key is doing its best.`,
+          };
+        }
+      }
+
+      // Atomically claim one of today's 2 manual sync slots
+      const claim = await tryClaimManualSyncSlot(env.DB);
+      manualUsage = { used: claim.used, limit: claim.limit, remaining: claim.remaining };
+      if (!claim.claimed) {
         return {
-          ok: true,
+          ok: false,
+          limitReached: true,
           mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
           geminiStatus: current.geminiStatus,
           signalsCollected: 0,
@@ -147,127 +176,126 @@ async function runSyncPipeline(
           pushSent: 0,
           manualSyncsToday: manualUsage.used,
           manualSyncLimit: manualUsage.limit,
-          note: `You just synced. Wait ~${minsLeft}m before spending another click, the free Gemini key is doing its best.`,
+          note: DAILY_SYNC_LIMIT_MESSAGE,
         };
       }
     }
-  }
 
-  const runId = await createSyncRun(env.DB, sourceMode);
-  if (sourceMode === 'manual') {
-    manualUsage = await incrementManualSyncUsageToday(env.DB);
-  }
+    const runId = await createSyncRun(env.DB, sourceMode);
 
-  try {
-    let signalsCollected = 0;
-    if (collectFromWeb) {
-      // Guard 3: Skip hammering GitHub/Reddit if collectors ran within the last 15 minutes
-      const lastCollectAt = await getSetting(env.DB, 'last_collect_at');
-      const collectRecent =
-        sourceMode === 'manual' &&
-        lastCollectAt &&
-        Date.now() - new Date(lastCollectAt).getTime() < COLLECTOR_COOLDOWN_MS;
+    try {
+      let signalsCollected = 0;
+      if (collectFromWeb) {
+        // Guard 4: Skip hammering GitHub/Reddit if collectors ran within the last 15 minutes
+        const lastCollectAt = await getSetting(env.DB, 'last_collect_at');
+        const collectRecent =
+          sourceMode === 'manual' &&
+          lastCollectAt &&
+          Date.now() - new Date(lastCollectAt).getTime() < COLLECTOR_COOLDOWN_MS;
 
-      if (!collectRecent) {
-        const topics = await getWatchlistTopics(env.DB);
-        const liveSignals = await collectLiveSignals(topics);
-        signalsCollected = await upsertRawSignals(env.DB, liveSignals);
-        await setSetting(env.DB, 'last_collect_at', new Date().toISOString());
+        if (!collectRecent) {
+          const topics = await getWatchlistTopics(env.DB);
+          const liveSignals = await collectLiveSignals(topics);
+          signalsCollected = await upsertRawSignals(env.DB, liveSignals);
+          await setSetting(env.DB, 'last_collect_at', new Date().toISOString());
+        }
       }
-    }
 
-    const pending = await getUnprocessedSignals(env.DB, 20);
-    if (pending.length === 0) {
-      const note = 'Nothing new in the last 30 days. Shocking, honestly.';
-      const currentSettings = await getAppSettings(env.DB, env);
-      await finishSyncRun(env.DB, runId, {
-        status: 'ok',
-        signalsCount: signalsCollected,
-        itemsCreated: 0,
-        pushSent: 0,
-        note,
+      const pending = await getUnprocessedSignals(env.DB, 20);
+      if (pending.length === 0) {
+        const note = 'Nothing new in the last 30 days. Shocking, honestly.';
+        const currentSettings = await getAppSettings(env.DB, env);
+        await finishSyncRun(env.DB, runId, {
+          status: 'ok',
+          signalsCount: signalsCollected,
+          itemsCreated: 0,
+          pushSent: 0,
+          note,
+        });
+        return {
+          ok: true,
+          mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
+          geminiStatus: currentSettings.geminiStatus,
+          signalsCollected,
+          itemsCreated: 0,
+          pushSent: 0,
+          manualSyncsToday: manualUsage.used,
+          manualSyncLimit: MAX_MANUAL_SYNCS_PER_DAY,
+          note,
+        };
+      }
+
+      const existingTitles = await getExistingTitles(env.DB);
+
+      const synth = await synthesizeSignals(pending, [], existingTitles, env);
+      await recordGeminiHealth(env.DB, {
+        status: synth.geminiStatus,
+        message: synth.geminiStatusMessage,
+        callsMade: synth.callsMade,
       });
+
+      const created: FeedItem[] = [];
+
+      for (const candidate of synth.items) {
+        const inserted = await insertFeedItem(env.DB, candidate);
+        if (inserted) created.push(inserted);
+      }
+
+      await markSignalsProcessed(
+        env.DB,
+        pending.map((p) => p.id)
+      );
+      await pruneOldData(env.DB);
+
+      let pushSent = 0;
+      if (created.length > 0) {
+        const lead = created[0];
+        const pushRes = await sendPushToAllDevices(env, {
+          title: `WaitWhat: ${created.length} new thing${created.length === 1 ? '' : 's'} you probably missed`,
+          body: `${lead.title}. ${lead.sharp.headline}`.slice(0, 140),
+          url: `/?item=${lead.id}`,
+          tag: `waitwhat-sync-${runId}`,
+        });
+        pushSent = pushRes.sent;
+      }
+
+      const finalNote =
+        created.length > 0
+          ? `${synth.note} Added ${created.length} card(s)${pushSent > 0 ? `, pushed to ${pushSent} device(s)` : ''}.`
+          : 'Synced live signals, but no brand-new cards beat the existing feed.';
+
+      await finishSyncRun(env.DB, runId, {
+        status: synth.geminiStatus === 'quota_exceeded' ? 'quota_exceeded' : 'ok',
+        signalsCount: signalsCollected || pending.length,
+        itemsCreated: created.length,
+        pushSent,
+        note: finalNote,
+      });
+
       return {
         ok: true,
-        mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
-        geminiStatus: currentSettings.geminiStatus,
-        signalsCollected,
-        itemsCreated: 0,
-        pushSent: 0,
+        mode: synth.mode,
+        geminiStatus: synth.geminiStatus,
+        signalsCollected: signalsCollected || pending.length,
+        itemsCreated: created.length,
+        pushSent,
         manualSyncsToday: manualUsage.used,
         manualSyncLimit: MAX_MANUAL_SYNCS_PER_DAY,
-        note,
+        note: finalNote,
       };
-    }
-
-    const existingTitles = await getExistingTitles(env.DB);
-
-    const synth = await synthesizeSignals(pending, [], existingTitles, env);
-    await recordGeminiHealth(env.DB, {
-      status: synth.geminiStatus,
-      message: synth.geminiStatusMessage,
-      callsMade: synth.callsMade,
-    });
-
-    const created: FeedItem[] = [];
-
-    for (const candidate of synth.items) {
-      const inserted = await insertFeedItem(env.DB, candidate);
-      if (inserted) created.push(inserted);
-    }
-
-    await markSignalsProcessed(
-      env.DB,
-      pending.map((p) => p.id)
-    );
-    await pruneOldData(env.DB);
-
-    let pushSent = 0;
-    if (created.length > 0) {
-      const lead = created[0];
-      const pushRes = await sendPushToAllDevices(env, {
-        title: `WaitWhat: ${created.length} new thing${created.length === 1 ? '' : 's'} you probably missed`,
-        body: `${lead.title}. ${lead.sharp.headline}`.slice(0, 140),
-        url: `/?item=${lead.id}`,
-        tag: `waitwhat-sync-${runId}`,
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Sync failed';
+      await finishSyncRun(env.DB, runId, {
+        status: 'error',
+        signalsCount: 0,
+        itemsCreated: 0,
+        pushSent: 0,
+        note: message.slice(0, 200),
       });
-      pushSent = pushRes.sent;
+      throw err;
     }
-
-    const finalNote =
-      created.length > 0
-        ? `${synth.note} Added ${created.length} card(s)${pushSent > 0 ? `, pushed to ${pushSent} device(s)` : ''}.`
-        : 'Synced live signals, but no brand-new cards beat the existing feed.';
-
-    await finishSyncRun(env.DB, runId, {
-      status: synth.geminiStatus === 'quota_exceeded' ? 'quota_exceeded' : 'ok',
-      signalsCount: signalsCollected || pending.length,
-      itemsCreated: created.length,
-      pushSent,
-      note: finalNote,
-    });
-
-    return {
-      ok: true,
-      mode: synth.mode,
-      geminiStatus: synth.geminiStatus,
-      signalsCollected: signalsCollected || pending.length,
-      itemsCreated: created.length,
-      pushSent,
-      manualSyncsToday: manualUsage.used,
-      manualSyncLimit: MAX_MANUAL_SYNCS_PER_DAY,
-      note: finalNote,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Sync failed';
-    await finishSyncRun(env.DB, runId, {
-      status: 'error',
-      signalsCount: 0,
-      itemsCreated: 0,
-      pushSent: 0,
-      note: message.slice(0, 200),
-    });
-    throw err;
+  } finally {
+    await releaseSyncLease(env.DB);
   }
 }
 
@@ -319,8 +347,11 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const page = Number(url.searchParams.get('page') || 1);
     const pageSize = Number(url.searchParams.get('pageSize') || 6);
 
-    const etagSeed = await getItemsEtagSeed(env.DB);
-    const etag = `W/"${etagSeed}:${url.search}"`;
+    const [etagSeed, queryHash] = await Promise.all([
+      getItemsEtagSeed(env.DB),
+      shortHashHex(url.search),
+    ]);
+    const etag = `W/"${etagSeed}:${queryHash}"`;
     if (request.headers.get('If-None-Match') === etag) {
       return new Response(null, {
         status: 304,
@@ -393,8 +424,12 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const p256dh = body?.subscription?.keys?.p256dh?.trim();
     const auth = body?.subscription?.keys?.auth?.trim();
 
-    if (!endpoint || !p256dh || !auth) {
+    if (!endpoint || !p256dh || !auth || p256dh.length > 128 || auth.length > 64) {
       return json({ error: 'Invalid push subscription payload.' }, 400);
+    }
+
+    if (!isAllowedPushEndpoint(endpoint)) {
+      return json({ error: 'Unsupported push service endpoint.' }, 400);
     }
 
     await savePushSubscription(env.DB, {

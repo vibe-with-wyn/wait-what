@@ -154,10 +154,15 @@ export function App() {
     };
   }, [notify]);
 
-  // Debounce search query so skeleton transitions stay smooth while typing
+  // Debounce search query so skeleton transitions stay smooth and page resets only once per settled query
+  const prevDebouncedQueryRef = useRef(query);
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(query);
+      if (prevDebouncedQueryRef.current !== query) {
+        prevDebouncedQueryRef.current = query;
+        setPage(1);
+      }
     }, 200);
     return () => clearTimeout(timer);
   }, [query]);
@@ -167,30 +172,37 @@ export function App() {
     saveUserPreferences({ activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled });
   }, [activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled]);
 
-  // Keep preferences in sync if changed in another tab
-  useEffect(() => {
-    function onStorage(e: StorageEvent) {
-      if (e.key === 'waitwhat-user-prefs-v1') {
-        const next = loadUserPreferences();
-        setActiveTab(next.activeTab);
-        setIncludeKnown(next.includeKnown);
-        setSort(next.sort);
-        setPageSize(next.pageSize);
-        setGlobalSimple(next.globalSimple);
-        setPushEnabled(next.pushEnabled);
-      } else if (e.key === 'waitwhat-user-state-v1') {
-        userStateRef.current = loadUserState();
-        invalidateFeedCache();
-      }
-    }
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
-
   // Global boot sequence: preload fonts, icons, manifest, SW, and initial feed
   useEffect(() => {
     let active = true;
     const startedAt = performance.now();
+
+    function reconcilePush(hasSub: boolean) {
+      if (!active) return;
+      if (
+        !hasSub &&
+        initialPrefsRef.current.pushEnabled &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      ) {
+        // User previously opted in and permission is still granted: silently restore dropped push subscription
+        void enableWebPush(platform.deviceLabel)
+          .then(async () => {
+            if (!active) return;
+            setPushEnabled(true);
+            const refreshed = await api.getSettings({ force: true }).catch(() => null);
+            if (active && refreshed) {
+              setSettings(refreshed.settings);
+              setRuns(refreshed.runs);
+            }
+          })
+          .catch(() => {
+            if (active) setPushEnabled(false);
+          });
+      } else {
+        setPushEnabled(hasSub);
+      }
+    }
 
     void (async () => {
       const boot = await preloadWaitWhat(initialPrefsRef.current, userStateRef.current, (pct, stage) => {
@@ -201,29 +213,11 @@ export function App() {
       if (!active) return;
 
       if (boot.pushEnabled !== null) {
-        if (
-          !boot.pushEnabled &&
-          initialPrefsRef.current.pushEnabled &&
-          typeof Notification !== 'undefined' &&
-          Notification.permission === 'granted'
-        ) {
-          // User previously opted in and permission is still granted: silently restore dropped push subscription
-          void enableWebPush(platform.deviceLabel)
-            .then(() => {
-              if (active) setPushEnabled(true);
-            })
-            .catch(() => {
-              if (active) setPushEnabled(false);
-            });
-        } else {
-          setPushEnabled(boot.pushEnabled);
-        }
+        reconcilePush(boot.pushEnabled);
       } else {
-        // SW check timed out during splash: reconcile real browser subscription in the background
+        // SW check timed out during splash: reconcile real browser subscription using the same helper
         void getCurrentPushSubscription()
-          .then((sub) => {
-            if (active) setPushEnabled(Boolean(sub));
-          })
+          .then((sub) => reconcilePush(Boolean(sub)))
           .catch(() => {});
       }
 
@@ -331,6 +325,29 @@ export function App() {
     }
   }, []);
 
+  // Keep preferences & Got it / Saved state live-synced across open tabs
+  useEffect(() => {
+    function onStorage(e: StorageEvent) {
+      if (e.key === 'waitwhat-user-prefs-v1') {
+        const next = loadUserPreferences();
+        setActiveTab(next.activeTab);
+        setIncludeKnown(next.includeKnown);
+        setSort(next.sort);
+        setPageSize(next.pageSize);
+        setGlobalSimple(next.globalSimple);
+        setPushEnabled(next.pushEnabled);
+      } else if (e.key === 'waitwhat-user-state-v1') {
+        const nextState = loadUserState();
+        userStateRef.current = nextState;
+        invalidateFeedCache();
+        setSelectedItem((prev) => (prev ? applyUserStateToItem(prev, nextState) : prev));
+        void loadFeed(page, true, nextState);
+      }
+    }
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [loadFeed, page]);
+
   useEffect(() => {
     if (!bootDone) return;
     if (skipInitialFetchRef.current) {
@@ -353,7 +370,6 @@ export function App() {
 
   function handleQueryChange(nextQuery: string) {
     setQuery(nextQuery);
-    setPage(1);
   }
 
   function handleSortChange(nextSort: SortMode) {

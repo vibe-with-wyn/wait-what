@@ -81,17 +81,15 @@ export function SettingsSheet({
                     Decide when this app is allowed to bother you.
                   </p>
                 </div>
-                <HintTooltip label="Close settings" shortcut="Esc" side="left">
-                  <Dialog.Close asChild>
-                    <button
-                      type="button"
-                      aria-label="Close settings"
-                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <X size={18} weight="bold" aria-hidden="true" />
-                    </button>
-                  </Dialog.Close>
-                </HintTooltip>
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    aria-label="Close settings"
+                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X size={18} weight="bold" aria-hidden="true" />
+                  </button>
+                </Dialog.Close>
               </div>
 
               {/* Section 1: Push Notifications */}

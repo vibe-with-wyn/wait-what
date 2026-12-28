@@ -47,6 +47,7 @@ export function TopBar({
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
       const active = document.activeElement;
       const isEditable =
         active instanceof HTMLInputElement ||

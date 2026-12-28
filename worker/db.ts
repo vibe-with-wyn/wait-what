@@ -292,13 +292,25 @@ export async function pruneOldData(db: D1Database): Promise<void> {
   ]);
 }
 
-export async function hasRunningSync(db: D1Database): Promise<boolean> {
-  const cutoffIso = new Date(Date.now() - 90 * 1000).toISOString();
-  const row = await db
-    .prepare("SELECT id FROM sync_runs WHERE status = 'running' AND started_at > ? LIMIT 1")
-    .bind(cutoffIso)
-    .first<{ id: number }>();
-  return Boolean(row?.id);
+export async function tryAcquireSyncLease(db: D1Database, leaseMs = 90 * 1000): Promise<boolean> {
+  const nowMs = Date.now();
+  const leaseUntil = String(nowMs + leaseMs);
+  const nowIso = new Date(nowMs).toISOString();
+  await db
+    .prepare("INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES ('sync_lock_until', '0', ?)")
+    .bind(nowIso)
+    .run();
+  const res = await db
+    .prepare(
+      "UPDATE settings SET value = ?, updated_at = ? WHERE key = 'sync_lock_until' AND CAST(value AS INTEGER) <= ?"
+    )
+    .bind(leaseUntil, nowIso, nowMs)
+    .run();
+  return Boolean(res.meta.changes);
+}
+
+export async function releaseSyncLease(db: D1Database): Promise<void> {
+  await setSetting(db, 'sync_lock_until', '0');
 }
 
 export async function listItems(
@@ -566,11 +578,17 @@ export async function getManualSyncUsageToday(db: D1Database): Promise<{
   remaining: number;
 }> {
   const today = getLocalDateKey();
-  const [savedDate, savedCount] = await Promise.all([
-    getSetting(db, 'manual_sync_date'),
-    getSetting(db, 'manual_sync_count'),
-  ]);
-  const used = savedDate === today ? Math.max(0, Number(savedCount || 0)) : 0;
+  const slot = await getSetting(db, 'manual_sync_slot');
+  let used = 0;
+  if (slot && slot.startsWith(`${today}:`)) {
+    used = Math.max(0, Number(slot.slice(today.length + 1) || 0));
+  } else if (!slot) {
+    const [savedDate, savedCount] = await Promise.all([
+      getSetting(db, 'manual_sync_date'),
+      getSetting(db, 'manual_sync_count'),
+    ]);
+    used = savedDate === today ? Math.max(0, Number(savedCount || 0)) : 0;
+  }
   return {
     used,
     limit: MAX_MANUAL_SYNCS_PER_DAY,
@@ -578,22 +596,40 @@ export async function getManualSyncUsageToday(db: D1Database): Promise<{
   };
 }
 
-export async function incrementManualSyncUsageToday(db: D1Database): Promise<{
+export async function tryClaimManualSyncSlot(db: D1Database): Promise<{
+  claimed: boolean;
   used: number;
   limit: number;
   remaining: number;
 }> {
   const today = getLocalDateKey();
-  const current = await getManualSyncUsageToday(db);
-  const used = current.used + 1;
-  await Promise.all([
-    setSetting(db, 'manual_sync_date', today),
-    setSetting(db, 'manual_sync_count', String(used)),
-  ]);
+  const nowIso = new Date().toISOString();
+  await db
+    .prepare("INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES ('manual_sync_slot', '', ?)")
+    .bind(nowIso)
+    .run();
+
+  const res = await db
+    .prepare(
+      `UPDATE settings
+       SET value = CASE
+             WHEN substr(value, 1, 10) = ? THEN ? || ':' || (CAST(substr(value, 12) AS INTEGER) + 1)
+             ELSE ? || ':1'
+           END,
+           updated_at = ?
+       WHERE key = 'manual_sync_slot'
+         AND (
+           substr(value, 1, 10) != ?
+           OR CAST(substr(value, 12) AS INTEGER) < ?
+         )`
+    )
+    .bind(today, today, today, nowIso, today, MAX_MANUAL_SYNCS_PER_DAY)
+    .run();
+
+  const usage = await getManualSyncUsageToday(db);
   return {
-    used,
-    limit: MAX_MANUAL_SYNCS_PER_DAY,
-    remaining: Math.max(0, MAX_MANUAL_SYNCS_PER_DAY - used),
+    claimed: Boolean(res.meta.changes),
+    ...usage,
   };
 }
 
@@ -707,6 +743,18 @@ export async function savePushSubscription(
     )
     .bind(sub.endpoint, sub.p256dh, sub.auth, sub.deviceLabel || 'Device', now)
     .run();
+
+  // Bound total stored subscriptions to prevent unbounded table growth
+  await db
+    .prepare(
+      `DELETE FROM push_subscriptions
+       WHERE id NOT IN (
+         SELECT id FROM push_subscriptions
+         ORDER BY COALESCE(last_pushed_at, created_at) DESC
+         LIMIT 500
+       )`
+    )
+    .run();
 }
 
 export async function deletePushSubscription(db: D1Database, endpoint: string): Promise<void> {
@@ -759,7 +807,9 @@ export async function finishSyncRun(
     .bind(finishedAt, data.status, data.signalsCount, data.itemsCreated, data.pushSent, data.note, id)
     .run();
 
-  await setSetting(db, 'last_sync_at', finishedAt);
+  if (data.status !== 'error') {
+    await setSetting(db, 'last_sync_at', finishedAt);
+  }
   await setSetting(db, 'last_sync_status', data.note || data.status);
 }
 

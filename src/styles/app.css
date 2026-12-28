@@ -216,6 +216,11 @@
   transition: background-color 160ms ease, border-color 160ms ease;
 }
 
+.ww-switch-root[data-disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .ww-switch-root[data-state="checked"] {
   background-color: var(--accent);
   border-color: var(--accent);
