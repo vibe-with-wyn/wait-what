@@ -85,16 +85,16 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
             </div>
             <Toast.Close
               aria-label="Dismiss notification"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              <X size={14} weight="bold" aria-hidden="true" />
+              <X size={15} weight="bold" aria-hidden="true" />
             </Toast.Close>
           </Toast.Root>
         );
       })}
       <Toast.Viewport
         aria-label="Notifications"
-        className="fixed bottom-4 right-4 z-[80] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2 outline-none"
+        className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-[80] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2 outline-none"
       />
     </Toast.Provider>
   );

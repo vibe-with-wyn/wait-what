@@ -63,7 +63,7 @@ export const WATCHLIST_CATALOG: readonly WatchTopic[] = [
   {
     id: 'web-frontend',
     label: 'Modern Web & Frontend',
-    query: 'React Tailwind Vite modern web CSS',
+    query: 'React Tailwind Vite web framework release',
     keywords: ['react', 'tailwind', 'vite', 'web components', 'typescript', 'pwa', 'browser api'],
   },
   {
@@ -75,7 +75,7 @@ export const WATCHLIST_CATALOG: readonly WatchTopic[] = [
   {
     id: 'dev-debates',
     label: 'Dev Career & IT Debates',
-    query: 'software engineering AI developer debates',
+    query: 'AI coding agents developer workflow debate',
     keywords: ['junior dev', 'hiring', 'burnout', 'open source license', 'vibe coding', 'layoffs', 'ai hype'],
   },
 ] as const;

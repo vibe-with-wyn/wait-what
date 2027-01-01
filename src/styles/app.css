@@ -437,31 +437,7 @@
   background-color: var(--accent);
 }
 
-/* Horizontal tabs scroller with scroll-driven fade edges */
-@property --fade-start {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --fade-end {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-@keyframes wwRevealFadeStart {
-  to {
-    --fade-start: 2rem;
-  }
-}
-
-@keyframes wwHideFadeEnd {
-  from {
-    --fade-end: 2rem;
-  }
-}
-
+/* Horizontal tabs scroller */
 .ww-tabs-scroller {
   overflow-x: auto;
   scrollbar-width: none;

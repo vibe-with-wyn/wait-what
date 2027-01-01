@@ -221,7 +221,7 @@ export function TopBar({
               }}
               placeholder="Search whatever buzzword someone just dropped in standup..."
               aria-label="Filter feed items"
-              className="h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-9 pr-10 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none transition-colors"
+              className="h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-9 pr-11 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] transition-colors"
             />
             {query ? (
               <HintTooltip label="Clear search" shortcut="Esc" side="bottom">
@@ -229,9 +229,9 @@ export function TopBar({
                   type="button"
                   onClick={() => onQueryChange('')}
                   aria-label="Clear search"
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
-                  <X size={14} weight="bold" aria-hidden="true" />
+                  <X size={15} weight="bold" aria-hidden="true" />
                 </button>
               </HintTooltip>
             ) : (
@@ -244,13 +244,14 @@ export function TopBar({
             )}
           </search>
 
-          <label className="flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] sm:hidden">
+          <label className="flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] sm:hidden">
             <Eyeglasses
               size={16}
               weight={globalSimple ? 'fill' : 'regular'}
               className={globalSimple ? 'text-[var(--sage)]' : 'text-[var(--text-muted)]'}
               aria-hidden="true"
             />
+            <span className={globalSimple ? 'text-[var(--sage)]' : ''}>Simple</span>
             <Switch.Root
               checked={globalSimple}
               onCheckedChange={onGlobalSimpleChange}

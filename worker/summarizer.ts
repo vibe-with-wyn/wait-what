@@ -89,13 +89,14 @@ TONE & /HUMANIZER RULES FOR REAL NEWS CONTENT (STRICT):
    - "simple": Plain-English explanation for readers unfamiliar with the topic (zero jargon, not sarcastic). Include a clear summary, one concrete everyday analogy, and a short 10-second takeaway.
 
 CATEGORIES:
-- "skill": new agent skills (SKILL.md repos), MCP servers, CLI tools, or open-source libraries developers can install or try.
+- "skill": ONLY installable AI agent skills (SKILL.md repos), MCP servers, developer CLI tools, or AI/web open-source libraries developers can install or run. Do NOT label hardware hobbies, general consumer apps, or articles as "skill".
 - "technique": agentic engineering patterns, context workflows, eval methods, or orchestration techniques.
 - "term": newly coined or newly popular tech and agentic terms.
-- "topic": current IT or developer debates with real tradeoffs on both sides.
+- "topic": current software engineering, AI, or IT developer debates with real tradeoffs on both sides.
 
-OUTPUT QUALITY:
-- Pick only the 4 to 6 strongest, distinct stories from the signals. Merge duplicate threads about the same story into one card.
+RELEVANCE FILTER & OUTPUT QUALITY:
+- STRICTLY skip off-topic stories unrelated to software engineering, AI agents, developer tooling, cloud/web stacks, or IT careers (for example, ignore vintage hardware remotes, healthcare staffing news, consumer gadgets, or general politics). If fewer than 4 signals are genuinely relevant, return fewer cards rather than padding with off-topic filler.
+- Pick only the strongest distinct stories (up to 6) from the signals. Merge duplicate threads about the same story into one card.
 - Skip topics that overlap the user's "ALREADY KNOWN" or "EXISTING" lists.
 - Cite only URLs present in the provided raw signals.`;
 
@@ -422,13 +423,13 @@ function heuristicFallback(signals: RawSignalRow[]): NewFeedItemInput[] {
         summary: cleanSnippet.slice(0, 260),
         hype: `This post gained traction on ${sig.platform} over the last 30 days.`,
         reality:
-          'Add your free GEMINI_API_KEY in .dev.vars or Cloudflare Secrets so WaitWhat can write full humanized summaries and tradeoff notes.',
+          'Raw source summary shown while AI synthesis is disabled in local development.',
         whyCare: 'Live signal collected from the last 30 days. Open the linked thread to read the full discussion.',
       },
       simple: {
         summary: `A recent post from ${sig.platform}: ${cleanSnippet.slice(0, 180)}`,
         analogy: 'This is a raw headline clipped straight from the source before the plain-English summary is generated.',
-        tldr: 'Add a free Gemini API key to generate automatic plain-English explanations on every synced card.',
+        tldr: 'Open the linked discussion for the full context while AI synthesis is unavailable.',
       },
       tags: [sig.platform.split(' ')[0].toLowerCase(), category, 'live'],
       sources: [{ title: sig.title.slice(0, 90), url: sig.url, platform: sig.platform, score: sig.score }],
@@ -447,6 +448,7 @@ export async function synthesizeSignals(
   env: Env
 ): Promise<{
   items: NewFeedItemInput[];
+  deferRetry: boolean;
   mode: 'gemini' | 'heuristic';
   geminiStatus: GeminiStatus;
   geminiStatusMessage: string;
@@ -457,9 +459,10 @@ export async function synthesizeSignals(
   if (signals.length === 0) {
     return {
       items: [],
+      deferRetry: false,
       mode: hasKey ? 'gemini' : 'heuristic',
       geminiStatus: hasKey ? 'ok' : 'missing',
-      geminiStatusMessage: hasKey ? 'Ready.' : 'GEMINI_API_KEY not configured.',
+      geminiStatusMessage: hasKey ? 'Ready.' : 'Gemini API key is not configured.',
       callsMade: 0,
       note: 'No new raw signals found.',
     };
@@ -471,6 +474,7 @@ export async function synthesizeSignals(
       if (result.items && result.items.length > 0) {
         return {
           items: result.items,
+          deferRetry: false,
           mode: 'gemini',
           geminiStatus: 'ok',
           geminiStatusMessage: result.message,
@@ -478,28 +482,33 @@ export async function synthesizeSignals(
           note: `${result.modelUsed} synthesized ${result.items.length} humanized cards from ${signals.length} signals.`,
         };
       }
-      const fallback = heuristicFallback(signals);
+      // Transient Gemini failure/quota limit: keep raw_signals unprocessed and skip publishing raw fallback cards
+      const safeMessage =
+        result.status === 'quota_exceeded'
+          ? 'Gemini free quota reached (429). Signals queued for the next sync after midnight PT reset.'
+          : result.status === 'overloaded'
+            ? 'Gemini servers were temporarily busy (503). Signals kept queued for the next sync.'
+            : 'Gemini synthesis was temporarily unavailable. Signals kept queued for retry.';
       return {
-        items: fallback,
-        mode: 'heuristic',
+        items: [],
+        deferRetry: true,
+        mode: 'gemini',
         geminiStatus: result.status,
-        geminiStatusMessage: result.message,
+        geminiStatusMessage: safeMessage,
         callsMade: result.callsMade,
-        note:
-          result.status === 'quota_exceeded'
-            ? 'Gemini free quota hit (429). Fell back to raw live cards until midnight PT reset.'
-            : `${result.message} Fell back to live raw cards.`,
+        note: safeMessage,
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unknown Gemini error';
-      const fallback = heuristicFallback(signals);
+      const rawMsg = err instanceof Error ? err.message : 'Unknown Gemini error';
+      console.error(`[gemini] synthesis threw: ${rawMsg.slice(0, 180)}`);
       return {
-        items: fallback,
-        mode: 'heuristic',
+        items: [],
+        deferRetry: true,
+        mode: 'gemini',
         geminiStatus: 'error',
-        geminiStatusMessage: msg.slice(0, 140),
+        geminiStatusMessage: 'Gemini synthesis failed temporarily. Signals kept queued for retry.',
         callsMade: 1,
-        note: `Gemini failed (${msg.slice(0, 90)}); fell back to live heuristic cards.`,
+        note: 'Gemini synthesis failed temporarily. Signals kept queued for the next sync.',
       };
     }
   }
@@ -507,10 +516,11 @@ export async function synthesizeSignals(
   const fallback = heuristicFallback(signals);
   return {
     items: fallback,
+    deferRetry: false,
     mode: 'heuristic',
     geminiStatus: 'missing',
-    geminiStatusMessage: 'GEMINI_API_KEY not configured.',
+    geminiStatusMessage: 'Gemini API key is not configured.',
     callsMade: 0,
-    note: `Collected ${signals.length} live signals (add GEMINI_API_KEY for full /humanizer synthesis).`,
+    note: `Collected ${signals.length} live signals (local heuristic mode).`,
   };
 }

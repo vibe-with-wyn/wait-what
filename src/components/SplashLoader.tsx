@@ -11,10 +11,9 @@ export function SplashLoader({ progress, stage, exiting }: SplashLoaderProps) {
     <div
       role="status"
       aria-live="polite"
-      aria-label={`Loading WaitWhat, ${clamped} percent`}
       className={[
-        'fixed inset-0 z-50 flex flex-col items-center justify-center bg-[var(--bg-canvas)] px-6 transition-all duration-200 ease-out',
-        exiting ? 'pointer-events-none opacity-0 scale-[1.015]' : 'opacity-100 scale-100',
+        'fixed inset-0 z-50 flex flex-col items-center justify-center bg-[var(--bg-canvas)] px-6 transition-opacity duration-150 ease-out',
+        exiting ? 'pointer-events-none opacity-0' : 'opacity-100',
       ].join(' ')}
     >
       <div className="flex w-full max-w-xs flex-col items-center text-center">
@@ -59,12 +58,12 @@ export function SplashLoader({ progress, stage, exiting }: SplashLoaderProps) {
         <p className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">WaitWhat</p>
         <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">oh great, another new term</p>
 
-        {/* Architectural hairline progress bar (no capsule fill) */}
+        {/* Architectural hairline progress bar (compositor-only transform, no layout thrash) */}
         <div className="mt-7 w-full">
           <div className="h-1 w-full overflow-hidden rounded-[2px] bg-[var(--bg-subtle)]">
             <div
-              className="h-full rounded-[2px] bg-[var(--accent)] transition-[width] duration-200 ease-out"
-              style={{ width: `${clamped}%` }}
+              className="h-full w-full origin-left rounded-[2px] bg-[var(--accent)] transition-transform duration-150 ease-out"
+              style={{ transform: `scaleX(${clamped / 100})` }}
             />
           </div>
           <div className="mt-2.5 flex items-center justify-between font-mono text-[11px] text-[var(--text-secondary)]">

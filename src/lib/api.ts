@@ -74,7 +74,7 @@ function buildItemsQueryKey(params: ItemsQueryParams): string {
   if (savedCsv) sp.set('savedIds', savedCsv);
 
   if (params.mutedTopics && params.mutedTopics.length > 0) {
-    sp.set('mutedTopics', [...params.mutedTopics].sort().join(','));
+    sp.set('mutedTopics', params.mutedTopics.toSorted().join(','));
   }
 
   if (params.q?.trim()) sp.set('q', params.q.trim());

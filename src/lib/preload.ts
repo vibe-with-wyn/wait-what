@@ -44,28 +44,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   });
 }
 
-function preloadImage(src: string): Promise<void> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve();
-    img.onerror = () => resolve();
-    img.src = src;
-  });
-}
-
 async function preloadFonts(): Promise<void> {
   if (!('fonts' in document)) return;
-  await withTimeout(document.fonts.ready.then(() => undefined), 1600, undefined);
-}
-
-async function preloadManifest(): Promise<void> {
-  await withTimeout(
-    fetch('/manifest.webmanifest', { cache: 'force-cache' })
-      .then(() => undefined)
-      .catch(() => undefined),
-    1200,
-    undefined
-  );
+  // Cap font wait to 350ms so slow font networks never stall LCP
+  await withTimeout(document.fonts.ready.then(() => undefined), 350, undefined);
 }
 
 export async function preloadWaitWhat(
@@ -73,60 +55,59 @@ export async function preloadWaitWhat(
   userState: UserState,
   onProgress: (percent: number, stage: string) => void
 ): Promise<BootResult> {
-  onProgress(22, 'Loading fonts, icons, and offline shell...');
+  onProgress(30, 'Pulling the latest tech chatter...');
 
-  // Stage 1: Load fonts, core PWA icons, manifest, and Service Worker in parallel
-  const [, , , , swResult] = await Promise.all([
-    preloadFonts(),
-    preloadImage('/favicon.svg'),
-    preloadImage('/icons/icon-192.png'),
-    preloadManifest(),
-    withTimeout<PushSubscription | null | 'timeout'>(
-      registerServiceWorker().then(() => getCurrentPushSubscription()),
-      1800,
-      'timeout'
-    ),
-  ]);
-
-  // Keep null on timeout so App.tsx preserves the user's saved push preference until SW finishes reconciling
-  const pushEnabled = swResult === 'timeout' ? null : Boolean(swResult);
-
-  // Stage 2: Preload Page 1 feed using the user's saved tab/sort/pageSize/known prefs
-  onProgress(68, 'Pulling the latest tech chatter...');
   const urlItemId = Number(new URLSearchParams(window.location.search).get('item') || 0);
   const isSavedTab = prefs.activeTab === 'saved';
 
-  try {
-    const [feedRes, settingsRes, deepLinkRes] = await Promise.all([
-      api.getItems({
-        category: prefs.activeTab,
-        saved: isSavedTab,
-        includeKnown: prefs.includeKnown,
-        excludeIds: !isSavedTab && !prefs.includeKnown ? userState.knownIds : undefined,
-        includeIds: isSavedTab ? userState.savedIds : undefined,
-        knownIds: isSavedTab || prefs.includeKnown ? userState.knownIds : undefined,
-        savedIds: !isSavedTab ? userState.savedIds : undefined,
-        mutedTopics: prefs.mutedTopics.length > 0 ? prefs.mutedTopics : undefined,
-        sort: prefs.sort,
-        page: 1,
-        pageSize: prefs.pageSize,
-      }),
-      api.getSettings(),
-      urlItemId > 0 ? api.getItem(urlItemId).catch(() => null) : Promise.resolve(null),
-    ]);
+  // Fire initial feed, settings, deep-link, fonts, and SW push check ALL IN PARALLEL (zero boot waterfall)
+  const feedPromise = api
+    .getItems({
+      category: prefs.activeTab,
+      saved: isSavedTab,
+      includeKnown: prefs.includeKnown,
+      excludeIds: !isSavedTab && !prefs.includeKnown ? userState.knownIds : undefined,
+      includeIds: isSavedTab ? userState.savedIds : undefined,
+      knownIds: isSavedTab || prefs.includeKnown ? userState.knownIds : undefined,
+      savedIds: !isSavedTab ? userState.savedIds : undefined,
+      mutedTopics: prefs.mutedTopics.length > 0 ? prefs.mutedTopics : undefined,
+      sort: prefs.sort,
+      page: 1,
+      pageSize: prefs.pageSize,
+    })
+    .catch(() => null);
 
-    onProgress(100, 'Ready.');
-    return {
-      pushEnabled,
-      initialFeed: {
-        ...feedRes,
-        items: applyUserStateToItems(feedRes.items, userState),
-      },
-      initialSettings: settingsRes,
-      deepLinkedItem: deepLinkRes?.item ? applyUserStateToItem(deepLinkRes.item, userState) : null,
-    };
-  } catch {
-    onProgress(100, 'Ready.');
-    return { pushEnabled };
-  }
+  // Never let an uncached offline /api/settings failure discard a cached feed
+  const settingsPromise = api.getSettings().catch(() => null);
+  const deepLinkPromise = urlItemId > 0 ? api.getItem(urlItemId).catch(() => null) : Promise.resolve(null);
+
+  // Register SW in background and check existing push subscription with a tight 350ms budget
+  const swPushPromise = withTimeout<PushSubscription | null | 'timeout'>(
+    registerServiceWorker().then(() => getCurrentPushSubscription()),
+    350,
+    'timeout'
+  );
+
+  const [feedRes, settingsRes, deepLinkRes, swResult] = await Promise.all([
+    feedPromise,
+    settingsPromise,
+    deepLinkPromise,
+    swPushPromise,
+    preloadFonts(),
+  ]);
+
+  const pushEnabled = swResult === 'timeout' ? null : Boolean(swResult);
+  onProgress(100, 'Ready.');
+
+  return {
+    pushEnabled,
+    initialFeed: feedRes
+      ? {
+          ...feedRes,
+          items: applyUserStateToItems(feedRes.items, userState),
+        }
+      : undefined,
+    initialSettings: settingsRes ?? undefined,
+    deepLinkedItem: deepLinkRes?.item ? applyUserStateToItem(deepLinkRes.item, userState) : null,
+  };
 }

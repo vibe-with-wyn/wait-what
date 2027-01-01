@@ -45,7 +45,7 @@ export function FeedToolbar({
         <Select.Root value={sort} onValueChange={(v) => onSortChange(v as SortMode)}>
           <Select.Trigger
             aria-label="Sort cards"
-            className="flex h-9 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] cursor-pointer outline-none"
+            className="flex h-9 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
           >
             <FunnelSimple size={14} weight="bold" className="text-[var(--accent)]" aria-hidden="true" />
             <Select.Value />
@@ -83,7 +83,7 @@ export function FeedToolbar({
         <Select.Root value={String(pageSize)} onValueChange={(v) => onPageSizeChange(Number(v))}>
           <Select.Trigger
             aria-label="Cards per page"
-            className="flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer outline-none"
+            className="flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
           >
             <ListNumbers size={14} weight="bold" className="text-[var(--text-muted)]" aria-hidden="true" />
             <Select.Value />

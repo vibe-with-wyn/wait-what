@@ -66,7 +66,7 @@ export function DetailSheet({
         <Dialog.Overlay className="ww-overlay fixed inset-0 z-[64] bg-black/55 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="ww-sheet fixed inset-x-0 bottom-0 z-[65] flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
+          className="ww-sheet fixed inset-x-0 bottom-0 z-[65] flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] pb-[env(safe-area-inset-bottom)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border sm:pb-0"
         >
           {item && (
             <ScrollPanel className="max-h-[90dvh] w-full" viewportClassName="max-h-[90dvh]">
@@ -95,8 +95,8 @@ export function DetailSheet({
                 </Dialog.Close>
               </div>
 
-              {/* Mode toggle bar */}
-              <div className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-3">
+              {/* Mode toggle bar (full-row label increases mobile touch target) */}
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-3">
                 <div className="flex items-center gap-2">
                   <Eyeglasses
                     size={18}
@@ -123,7 +123,7 @@ export function DetailSheet({
                 >
                   <Switch.Thumb className="ww-switch-thumb" />
                 </Switch.Root>
-              </div>
+              </label>
 
               {/* Body */}
               {isSimple ? (

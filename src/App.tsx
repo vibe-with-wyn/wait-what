@@ -123,9 +123,15 @@ export function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastIdRef = useRef(1);
   const skipInitialFetchRef = useRef(false);
+  const itemsRef = useRef<FeedItem[]>(items);
+  const selectedItemRef = useRef<FeedItem | null>(selectedItem);
+  const detailHistoryPushedRef = useRef(false);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const topSentinelRef = useRef<HTMLDivElement | null>(null);
   const feedAbortRef = useRef<AbortController | null>(null);
+
+  itemsRef.current = items;
+  selectedItemRef.current = selectedItem;
 
   const notify = useCallback(
     (input: string | Omit<ToastMessage, 'id'>) => {
@@ -215,10 +221,9 @@ export function App() {
     saveUserPreferences({ activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled, mutedTopics });
   }, [activeTab, includeKnown, sort, pageSize, globalSimple, pushEnabled, mutedTopics]);
 
-  // Global boot sequence: preload fonts, icons, manifest, SW, and initial feed
+  // Global boot sequence: preload feed, settings, fonts, and SW in parallel (zero waterfall)
   useEffect(() => {
     let active = true;
-    const startedAt = performance.now();
 
     function reconcilePush(hasSub: boolean) {
       if (!active) return;
@@ -283,17 +288,12 @@ export function App() {
 
       setBootDone(true);
 
-      const elapsed = performance.now() - startedAt;
-      const minSplashMs = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 380;
-      if (elapsed < minSplashMs) {
-        await new Promise((r) => setTimeout(r, minSplashMs - elapsed));
-      }
-      if (!active) return;
-
+      // Exit splash immediately once initial feed is ready so LCP is never artificially delayed
       setBootState('exiting');
+      const exitDelay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150;
       setTimeout(() => {
         if (active) setBootState('ready');
-      }, 200);
+      }, exitDelay);
     })();
 
     return () => {
@@ -501,24 +501,30 @@ export function App() {
       userStateRef.current = nextState;
       invalidateFeedCache();
 
+      const currentItems = itemsRef.current;
+      const currentSelected = selectedItemRef.current;
       const targetItem =
-        items.find((it) => it.id === id) ?? (selectedItem?.id === id ? selectedItem : null);
+        currentItems.find((it) => it.id === id) ?? (currentSelected?.id === id ? currentSelected : null);
 
       setSelectedItem((prev) => (prev?.id === id ? applyUserStateToItem(prev, nextState) : prev));
 
       if (targetItem) {
         const delta = isKnown ? -1 : 1;
+        // Skip optimistic active-category decrement if viewing Saved while topics are muted (server reconciles)
+        const skipActiveDelta = activeTab === 'saved' && mutedTopics.length > 0;
         setCounts((prev) => ({
           ...prev,
-          all: Math.max(0, prev.all + delta),
-          [targetItem.category]: Math.max(0, prev[targetItem.category] + delta),
+          all: skipActiveDelta ? prev.all : Math.max(0, prev.all + delta),
+          [targetItem.category]: skipActiveDelta
+            ? prev[targetItem.category]
+            : Math.max(0, prev[targetItem.category] + delta),
           known: Math.max(0, prev.known - delta),
         }));
       }
 
       const removingFromPage = isKnown && !includeKnown && activeTab !== 'saved';
       if (removingFromPage) {
-        const remaining = items.filter((it) => it.id !== id);
+        const remaining = currentItems.filter((it) => it.id !== id);
         setItems(remaining);
         if (remaining.length === 0 && page > 1) {
           setPage((p) => Math.max(1, p - 1));
@@ -547,7 +553,7 @@ export function App() {
           : 'Back in your feed.'
       );
     },
-    [items, selectedItem, includeKnown, activeTab, page, pagination.hasNext, loadFeed, notify]
+    [includeKnown, activeTab, mutedTopics.length, page, pagination.hasNext, loadFeed, notify]
   );
 
   const handleToggleBookmark = useCallback(
@@ -567,7 +573,7 @@ export function App() {
       }));
 
       if (!next && activeTab === 'saved') {
-        const remaining = items.filter((it) => it.id !== id);
+        const remaining = itemsRef.current.filter((it) => it.id !== id);
         setItems(remaining);
         if (remaining.length === 0 && page > 1) {
           setPage((p) => Math.max(1, p - 1));
@@ -594,11 +600,43 @@ export function App() {
         next ? 'Saved on this device for "later" (we both know what that means).' : 'Removed from saved.'
       );
     },
-    [items, activeTab, page, pagination.hasNext, loadFeed, notify]
+    [activeTab, page, pagination.hasNext, loadFeed, notify]
   );
+
+  // Mobile Back button closes DetailSheet instead of exiting the PWA
+  useEffect(() => {
+    function onPopState() {
+      if (selectedItemRef.current) {
+        detailHistoryPushedRef.current = false;
+        setSelectedItem(null);
+      }
+    }
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const handleOpenDetail = useCallback((item: FeedItem) => {
     setSelectedItem(item);
+    if (!detailHistoryPushedRef.current) {
+      try {
+        window.history.pushState({ waitwhatDetail: item.id }, '');
+        detailHistoryPushedRef.current = true;
+      } catch {
+        // Ignore history restrictions in sandboxed environments
+      }
+    }
+  }, []);
+
+  const handleCloseDetail = useCallback(() => {
+    setSelectedItem(null);
+    if (detailHistoryPushedRef.current) {
+      detailHistoryPushedRef.current = false;
+      try {
+        window.history.back();
+      } catch {
+        // Ignore history errors
+      }
+    }
   }, []);
 
   async function handleTogglePush(enable: boolean) {
@@ -651,6 +689,13 @@ export function App() {
         />
       )}
 
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[90] focus:rounded-lg focus:border focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] focus:px-3.5 focus:py-2 focus:text-xs focus:font-semibold focus:text-[var(--text-primary)] focus:shadow-md"
+      >
+        Skip to main content
+      </a>
+
       <ScrollPanel className="h-dvh w-full" viewportRef={mainScrollRef}>
         <div className="relative flex min-h-full flex-col">
           {/* Invisible 320px top sentinel observed by IntersectionObserver for Back-to-Top */}
@@ -685,7 +730,7 @@ export function App() {
             onToggleIncludeKnown={handleToggleIncludeKnown}
           />
 
-          <main className="mx-auto w-full max-w-4xl flex-1 px-4 pt-5 sm:px-6">
+          <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-4xl flex-1 px-4 pt-5 sm:px-6 focus:outline-none">
             {/* Offline mode notice */}
             {isOffline && (
               <div
@@ -786,7 +831,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={handleToggleIncludeKnown}
-                  className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-secondary)] cursor-pointer"
+                  className="flex h-9 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-secondary)] cursor-pointer"
                 >
                   {includeKnown ? <Eye size={14} aria-hidden="true" /> : <EyeSlash size={14} aria-hidden="true" />}
                   <span>{includeKnown ? `Showing known (${counts.known})` : `Hide known (${counts.known})`}</span>
@@ -912,7 +957,7 @@ export function App() {
               <DetailSheet
                 item={selectedItem}
                 globalSimple={globalSimple}
-                onClose={() => setSelectedItem(null)}
+                onClose={handleCloseDetail}
                 onMarkStatus={handleMarkStatus}
                 onToggleBookmark={handleToggleBookmark}
                 onNotify={notify}
