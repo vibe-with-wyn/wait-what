@@ -55,6 +55,13 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function safeRelativeUrl(raw) {
+  if (typeof raw !== 'string') return '/';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/';
+  return trimmed;
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
@@ -65,7 +72,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request).then((res) => {
         if (res.ok) {
-          caches.delete(API_CACHE).catch(() => {});
+          event.waitUntil(caches.delete(API_CACHE).catch(() => {}));
         }
         return res;
       })
@@ -82,16 +89,26 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res.status === 200) {
             const copy = res.clone();
-            caches
-              .open(API_CACHE)
-              .then((cache) => cache.put(request, copy))
-              .then(() => trimCache(API_CACHE, 20));
+            event.waitUntil(
+              caches
+                .open(API_CACHE)
+                .then((cache) => cache.put(request, copy))
+                .then(() => trimCache(API_CACHE, 20))
+                .catch(() => {})
+            );
           }
           return res;
         })
         .catch(async () => {
-          const cached = await caches.match(request);
-          if (cached) return cached;
+          const exact = await caches.match(request);
+          if (exact) return exact;
+          // Fallback to most recent cached feed snapshot if query params (e.g. excludeIds) changed offline
+          const apiCache = await caches.open(API_CACHE);
+          const cachedKeys = await apiCache.keys();
+          if (cachedKeys.length > 0) {
+            const fallback = await apiCache.match(cachedKeys[cachedKeys.length - 1]);
+            if (fallback) return fallback;
+          }
           return new Response(
             JSON.stringify({ error: 'Offline and this view is not cached yet.' }),
             {
@@ -114,7 +131,12 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(SHELL_CACHE).then((cache) => cache.put('/', copy));
+            event.waitUntil(
+              caches
+                .open(SHELL_CACHE)
+                .then((cache) => cache.put('/', copy))
+                .catch(() => {})
+            );
           }
           return res;
         })
@@ -138,10 +160,13 @@ self.addEventListener('fetch', (event) => {
         return fetch(request).then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches
-              .open(ASSETS_CACHE)
-              .then((cache) => cache.put(request, copy))
-              .then(() => trimCache(ASSETS_CACHE, 60));
+            event.waitUntil(
+              caches
+                .open(ASSETS_CACHE)
+                .then((cache) => cache.put(request, copy))
+                .then(() => trimCache(ASSETS_CACHE, 60))
+                .catch(() => {})
+            );
           }
           return res;
         });
@@ -150,13 +175,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Other shell files (manifest, favicon): NetworkFirst with cache fallback
+  // Other shell files (manifest, favicon, theme-init): NetworkFirst with cache fallback
   event.respondWith(
     fetch(request)
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
-          caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
+          event.waitUntil(
+            caches
+              .open(SHELL_CACHE)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => {})
+          );
         }
         return res;
       })
@@ -168,8 +198,19 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 self.addEventListener('push', (event) => {
-  let payload = {
+  const payload = {
     title: 'WaitWhat',
     body: 'New agent skills and IT updates landed.',
     url: '/',
@@ -179,27 +220,89 @@ self.addEventListener('push', (event) => {
   if (event.data) {
     try {
       const parsed = event.data.json();
-      payload = { ...payload, ...parsed };
+      if (parsed && typeof parsed === 'object') {
+        if (typeof parsed.title === 'string' && parsed.title.trim()) payload.title = parsed.title.trim();
+        if (typeof parsed.body === 'string' && parsed.body.trim()) payload.body = parsed.body.trim();
+        if (typeof parsed.url === 'string' && parsed.url.trim()) payload.url = safeRelativeUrl(parsed.url);
+        if (typeof parsed.tag === 'string' && parsed.tag.trim()) payload.tag = parsed.tag.trim();
+      }
     } catch {
-      payload.body = event.data.text() || payload.body;
+      try {
+        const text = event.data.text();
+        if (typeof text === 'string' && text.trim()) {
+          payload.body = text.trim();
+        }
+      } catch {
+        // Keep default fallback payload so iOS WebKit always sees a visible notification
+      }
     }
   }
 
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
-      tag: payload.tag || 'waitwhat-digest',
-      renotify: true,
-      data: { url: payload.url || '/' },
-    })
+    self.registration
+      .showNotification(payload.title, {
+        body: payload.body,
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        tag: payload.tag,
+        renotify: true,
+        data: { url: payload.url },
+      })
+      .catch(() =>
+        // Minimal fallback guarantees a visible notification so iOS never revokes push permission
+        self.registration.showNotification(payload.title, {
+          body: payload.body,
+          data: { url: payload.url },
+        })
+      )
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        let nextSub = event.newSubscription || null;
+        if (!nextSub) {
+          const keyRes = await fetch('/api/push/vapid-key', { cache: 'no-store' });
+          if (!keyRes.ok) return;
+          const keyData = await keyRes.json();
+          if (!keyData || !keyData.publicKey) return;
+          nextSub = await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+          });
+        }
+
+        if (nextSub) {
+          await fetch('/api/push/subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              subscription: nextSub.toJSON(),
+              deviceLabel: 'Renewed PWA',
+            }),
+          });
+        }
+
+        const oldEndpoint = event.oldSubscription && event.oldSubscription.endpoint;
+        if (oldEndpoint && (!nextSub || nextSub.endpoint !== oldEndpoint)) {
+          await fetch('/api/push/unsubscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint: oldEndpoint }),
+          }).catch(() => {});
+        }
+      } catch {
+        // Ignore transient offline failures during background key rotation
+      }
+    })()
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  const targetUrl = safeRelativeUrl(event.notification.data && event.notification.data.url);
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {

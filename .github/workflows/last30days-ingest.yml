@@ -2,8 +2,8 @@ name: Daily last30days-skill Ingest
 
 on:
   schedule:
-    # 08:20 AM UTC+8 (00:20 UTC), 10 minutes before WaitWhat's daily push
-    - cron: '20 0 * * *'
+    # Runs ahead of WaitWhat's 08:30 AM UTC+8 Worker Cron to deposit signals (no duplicate sync/push)
+    - cron: '0 0 * * *'
   workflow_dispatch:
 
 jobs:
@@ -19,20 +19,13 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run last30days-skill and POST signals to WaitWhat
-        env:
-          WAITWHAT_URL: ${{ secrets.WAITWHAT_URL }}
-          WAITWHAT_INGEST_SECRET: ${{ secrets.WAITWHAT_INGEST_SECRET }}
+      # Step 1: Execute third-party last30days.py WITHOUT WAITWHAT_INGEST_SECRET in environment
+      - name: Collect signals via last30days-skill
         run: |
           python3 - <<'PY'
-          import json, os, subprocess, urllib.request
+          import json, subprocess
+          from datetime import datetime, timezone
           from pathlib import Path
-
-          base_url = (os.environ.get("WAITWHAT_URL") or "").strip().rstrip("/")
-          ingest_secret = (os.environ.get("WAITWHAT_INGEST_SECRET") or "").strip()
-          if not base_url or not ingest_secret:
-            print("Missing WAITWHAT_URL or WAITWHAT_INGEST_SECRET in GitHub Actions secrets.")
-            raise SystemExit(1)
 
           script = Path("last30days/skills/last30days/scripts/last30days.py")
           if not script.exists():
@@ -42,8 +35,6 @@ jobs:
             raise SystemExit(1)
 
           print(f"Using script: {script}")
-
-          from datetime import datetime, timezone
 
           all_topics = [
             "agent skills SKILL.md",
@@ -55,12 +46,11 @@ jobs:
             "browser use computer use AI agent",
             "realtime voice multimodal AI agent",
             "prompt injection AI agent security",
-            "React Tailwind Vite modern web CSS",
+            "React Tailwind Vite web framework release",
             "Cloudflare Workers serverless edge devtools",
-            "software engineering AI developer debates",
+            "AI coding agents developer workflow debate",
           ]
 
-          # Rotate 4 topics per day so all 12 curated topics stay covered within fast free-tier runs
           batch_size = 4
           day_index = int(datetime.now(timezone.utc).timestamp() // 86400)
           batch_index = day_index % (len(all_topics) // batch_size)
@@ -139,13 +129,33 @@ jobs:
               print(f"Skipping topic '{topic}': {exc}")
 
           print(f"Total unique last30days signals collected: {len(signals)}")
+          Path("collected_signals.json").write_text(json.dumps(signals[:80]), encoding="utf-8")
+          PY
+
+      # Step 2: POST collected signals only (triggerSync=False so Worker Cron runs 1 unified Gemini call & 1 daily push)
+      - name: Deposit signals into WaitWhat
+        env:
+          WAITWHAT_URL: ${{ secrets.WAITWHAT_URL }}
+          WAITWHAT_INGEST_SECRET: ${{ secrets.WAITWHAT_INGEST_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+
+          base_url = (os.environ.get("WAITWHAT_URL") or "").strip().rstrip("/")
+          ingest_secret = (os.environ.get("WAITWHAT_INGEST_SECRET") or "").strip()
+          if not base_url or not ingest_secret:
+            print("Missing WAITWHAT_URL or WAITWHAT_INGEST_SECRET in GitHub Actions secrets.")
+            raise SystemExit(1)
+
+          signals = json.loads(Path("collected_signals.json").read_text(encoding="utf-8"))
           if not signals:
             print("No signals extracted in this run.")
             raise SystemExit(0)
 
           req = urllib.request.Request(
             f"{base_url}/api/ingest",
-            data=json.dumps({"signals": signals, "triggerSync": True}).encode("utf-8"),
+            data=json.dumps({"signals": signals, "triggerSync": False}).encode("utf-8"),
             headers={
               "Content-Type": "application/json",
               "X-Ingest-Secret": ingest_secret,

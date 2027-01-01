@@ -2,6 +2,7 @@ import { verifyIngestSecret } from './auth';
 import { sanitizeMutedTopicIds } from '../shared/watchlist';
 import { collectLiveSignals } from './collectors';
 import {
+  checkIpRateLimit,
   createSyncRun,
   deletePushSubscription,
   ensureSeeded,
@@ -29,7 +30,7 @@ import {
   tryClaimManualSyncSlot,
   upsertRawSignals,
 } from './db';
-import { isAllowedPushEndpoint, sendPushToAllDevices, sendPushToEndpoint } from './push';
+import { isAllowedPushEndpoint, isValidPushKeys, sendPushToAllDevices, sendPushToEndpoint } from './push';
 import { synthesizeSignals } from './summarizer';
 import type { Env, FeedItem, GeminiStatus, RawSignalInput } from './types';
 
@@ -37,6 +38,17 @@ const MANUAL_SYNC_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes (protects public f
 const COLLECTOR_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes (protects GitHub 10 req/min Search limit)
 const DAILY_SYNC_LIMIT_MESSAGE =
   'Easy on the Sync button. Manual sync is capped at twice a day so nobody burns through the free Gemini tier by noon. Auto-sync still runs at 08:30 AM, and your two clicks reset at midnight (UTC+8).';
+
+const MAX_INGEST_BYTES = 256 * 1024;
+const MAX_INGEST_SIGNALS = 100;
+
+const API_SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+};
 
 function json(
   data: unknown,
@@ -49,9 +61,30 @@ function json(
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': cacheControl,
+      ...API_SECURITY_HEADERS,
       ...extraHeaders,
     },
   });
+}
+
+function isSameOriginBrowserPost(request: Request, url: URL): boolean {
+  const secFetchSite = request.headers.get('Sec-Fetch-Site')?.toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== url.origin) {
+    return false;
+  }
+  return true;
+}
+
+async function getClientIpHash(request: Request): Promise<string> {
+  const ip =
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'local';
+  return shortHashHex(`ip:${ip}`);
 }
 
 async function readJsonBody<T>(request: Request): Promise<T | null> {
@@ -138,14 +171,13 @@ async function runSyncPipeline(
       };
     }
 
-    // Guard 3: Public manual sync 30-minute cooldown when no pending signals exist (spreads out the 2 daily clicks)
+    // Guard 3: Unconditional 30-minute manual sync cooldown (prevents back-to-back clicks burning both daily slots)
     if (sourceMode === 'manual') {
-      const [lastSyncAt, pendingNow, current] = await Promise.all([
+      const [lastSyncAt, current] = await Promise.all([
         getSetting(env.DB, 'last_sync_at'),
-        getUnprocessedSignals(env.DB, 1),
         getAppSettings(env.DB, env),
       ]);
-      if (lastSyncAt && pendingNow.length === 0) {
+      if (lastSyncAt) {
         const elapsedMs = Date.now() - new Date(lastSyncAt).getTime();
         if (elapsedMs >= 0 && elapsedMs < MANUAL_SYNC_COOLDOWN_MS) {
           const minsLeft = Math.max(1, Math.ceil((MANUAL_SYNC_COOLDOWN_MS - elapsedMs) / 60000));
@@ -161,24 +193,6 @@ async function runSyncPipeline(
             note: `You just synced. Wait ~${minsLeft}m before spending another click, the free Gemini key is doing its best.`,
           };
         }
-      }
-
-      // Atomically claim one of today's 2 manual sync slots
-      const claim = await tryClaimManualSyncSlot(env.DB);
-      manualUsage = { used: claim.used, limit: claim.limit, remaining: claim.remaining };
-      if (!claim.claimed) {
-        return {
-          ok: false,
-          limitReached: true,
-          mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
-          geminiStatus: current.geminiStatus,
-          signalsCollected: 0,
-          itemsCreated: 0,
-          pushSent: 0,
-          manualSyncsToday: manualUsage.used,
-          manualSyncLimit: manualUsage.limit,
-          note: DAILY_SYNC_LIMIT_MESSAGE,
-        };
       }
     }
 
@@ -196,7 +210,7 @@ async function runSyncPipeline(
 
         if (!collectRecent) {
           const topics = await getWatchlistTopics(env.DB);
-          const liveSignals = await collectLiveSignals(topics);
+          const liveSignals = await collectLiveSignals(topics, { githubToken: env.GITHUB_TOKEN });
           signalsCollected = await upsertRawSignals(env.DB, liveSignals);
           await setSetting(env.DB, 'last_collect_at', new Date().toISOString());
         }
@@ -226,6 +240,34 @@ async function runSyncPipeline(
         };
       }
 
+      // Claim today's manual sync slot only after confirming there are signals to synthesize
+      if (sourceMode === 'manual') {
+        const claim = await tryClaimManualSyncSlot(env.DB);
+        manualUsage = { used: claim.used, limit: claim.limit, remaining: claim.remaining };
+        if (!claim.claimed) {
+          const current = await getAppSettings(env.DB, env);
+          await finishSyncRun(env.DB, runId, {
+            status: 'ok',
+            signalsCount: signalsCollected,
+            itemsCreated: 0,
+            pushSent: 0,
+            note: DAILY_SYNC_LIMIT_MESSAGE,
+          });
+          return {
+            ok: false,
+            limitReached: true,
+            mode: env.GEMINI_API_KEY?.trim() ? 'gemini' : 'heuristic',
+            geminiStatus: current.geminiStatus,
+            signalsCollected,
+            itemsCreated: 0,
+            pushSent: 0,
+            manualSyncsToday: manualUsage.used,
+            manualSyncLimit: manualUsage.limit,
+            note: DAILY_SYNC_LIMIT_MESSAGE,
+          };
+        }
+      }
+
       const existingTitles = await getExistingTitles(env.DB);
 
       const synth = await synthesizeSignals(pending, [], existingTitles, env);
@@ -234,6 +276,28 @@ async function runSyncPipeline(
         message: synth.geminiStatusMessage,
         callsMade: synth.callsMade,
       });
+
+      // Transient Gemini error/quota: keep raw_signals unprocessed, skip placeholder cards and push alerts
+      if (synth.deferRetry) {
+        await finishSyncRun(env.DB, runId, {
+          status: synth.geminiStatus === 'quota_exceeded' ? 'quota_exceeded' : 'error',
+          signalsCount: signalsCollected || pending.length,
+          itemsCreated: 0,
+          pushSent: 0,
+          note: synth.note,
+        });
+        return {
+          ok: true,
+          mode: synth.mode,
+          geminiStatus: synth.geminiStatus,
+          signalsCollected: signalsCollected || pending.length,
+          itemsCreated: 0,
+          pushSent: 0,
+          manualSyncsToday: manualUsage.used,
+          manualSyncLimit: MAX_MANUAL_SYNCS_PER_DAY,
+          note: synth.note,
+        };
+      }
 
       const created: FeedItem[] = [];
 
@@ -249,6 +313,7 @@ async function runSyncPipeline(
       await pruneOldData(env.DB);
 
       let pushSent = 0;
+      let pushSummary = '';
       if (created.length > 0) {
         const lead = created[0];
         const pushRes = await sendPushToAllDevices(env, {
@@ -258,11 +323,18 @@ async function runSyncPipeline(
           tag: `waitwhat-sync-${runId}`,
         });
         pushSent = pushRes.sent;
+        if (pushRes.sent > 0 && pushRes.failed > 0) {
+          pushSummary = `, ${pushRes.note.replace(/\.$/, '')}`;
+        } else if (pushRes.sent > 0) {
+          pushSummary = `, pushed to ${pushRes.sent} device(s)`;
+        } else if (pushRes.failed > 0) {
+          pushSummary = `, ${pushRes.note.replace(/\.$/, '')}`;
+        }
       }
 
       const finalNote =
         created.length > 0
-          ? `${synth.note} Added ${created.length} card(s)${pushSent > 0 ? `, pushed to ${pushSent} device(s)` : ''}.`
+          ? `${synth.note} Added ${created.length} card(s)${pushSummary}.`
           : 'Synced live signals, but no brand-new cards beat the existing feed.';
 
       await finishSyncRun(env.DB, runId, {
@@ -286,14 +358,15 @@ async function runSyncPipeline(
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Sync failed';
+      console.error(`[sync] run ${runId} failed: ${message.slice(0, 200)}`);
       await finishSyncRun(env.DB, runId, {
         status: 'error',
         signalsCount: 0,
         itemsCreated: 0,
         pushSent: 0,
-        note: message.slice(0, 200),
+        note: 'Sync failed due to an internal error. Try again later.',
       });
-      throw err;
+      throw new Error('Sync failed due to an internal error.');
     }
   } finally {
     await releaseSyncLease(env.DB);
@@ -315,11 +388,15 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     if (!verifyIngestSecret(request, env)) {
       return json({ error: 'Invalid or missing X-Ingest-Secret.' }, 401);
     }
+    const contentLength = Number(request.headers.get('Content-Length') || 0);
+    if (contentLength > MAX_INGEST_BYTES) {
+      return json({ error: 'Ingest payload exceeds 256 KB limit.' }, 413);
+    }
     const body = await readJsonBody<{ signals?: RawSignalInput[]; triggerSync?: boolean }>(request);
-    const signals = Array.isArray(body?.signals) ? body.signals : [];
+    const signals = Array.isArray(body?.signals) ? body.signals.slice(0, MAX_INGEST_SIGNALS) : [];
     const inserted = await upsertRawSignals(env.DB, signals);
     let syncResult = null;
-    if (body?.triggerSync !== false && inserted > 0) {
+    if (body?.triggerSync === true && inserted > 0) {
       syncResult = await runSyncPipeline(env, 'ingest', false);
     }
     return json({ ok: true, inserted, syncResult });
@@ -365,6 +442,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
         headers: {
           ETag: etag,
           'Cache-Control': 'private, no-cache',
+          ...API_SECURITY_HEADERS,
         },
       });
     }
@@ -403,8 +481,20 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     return json({ item });
   }
 
-  // Manual sync route (guarded by concurrent lock + 2/day UTC+8 cap + 30-min cooldown)
+  // Manual sync route (guarded by same-origin CSRF check + per-IP limit + atomic lock + 2/day UTC+8 cap + 30-min cooldown)
   if (pathname === '/api/sync' && method === 'POST') {
+    if (!isSameOriginBrowserPost(request, url)) {
+      return json({ error: 'Cross-origin requests are not allowed.' }, 403);
+    }
+    const ipHash = await getClientIpHash(request);
+    const rl = await checkIpRateLimit(env.DB, 'sync', ipHash, 6, 10 * 60 * 1000);
+    if (!rl.allowed) {
+      return json(
+        { error: `Too many sync attempts. Try again in ${rl.retryAfterSec}s.` },
+        429,
+        { 'Retry-After': String(rl.retryAfterSec) }
+      );
+    }
     const result = await runSyncPipeline(env, 'manual', true);
     return json(result, result.limitReached ? 429 : 200);
   }
@@ -424,6 +514,19 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   }
 
   if (pathname === '/api/push/subscribe' && method === 'POST') {
+    if (!isSameOriginBrowserPost(request, url)) {
+      return json({ error: 'Cross-origin requests are not allowed.' }, 403);
+    }
+    const ipHash = await getClientIpHash(request);
+    const rl = await checkIpRateLimit(env.DB, 'push-sub', ipHash, 10, 10 * 60 * 1000);
+    if (!rl.allowed) {
+      return json(
+        { error: `Too many push subscription updates. Try again in ${rl.retryAfterSec}s.` },
+        429,
+        { 'Retry-After': String(rl.retryAfterSec) }
+      );
+    }
+
     const body = await readJsonBody<{
       subscription?: { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
       deviceLabel?: string;
@@ -441,6 +544,10 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       return json({ error: 'Unsupported push service endpoint.' }, 400);
     }
 
+    if (!isValidPushKeys(p256dh, auth)) {
+      return json({ error: 'Invalid Web Push encryption keys.' }, 400);
+    }
+
     await savePushSubscription(env.DB, {
       endpoint,
       p256dh,
@@ -453,6 +560,9 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   }
 
   if (pathname === '/api/push/unsubscribe' && method === 'POST') {
+    if (!isSameOriginBrowserPost(request, url)) {
+      return json({ error: 'Cross-origin requests are not allowed.' }, 403);
+    }
     const body = await readJsonBody<{ endpoint?: string }>(request);
     if (body?.endpoint) {
       await deletePushSubscription(env.DB, body.endpoint);
@@ -462,6 +572,18 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   }
 
   if (pathname === '/api/push/test' && method === 'POST') {
+    if (!isSameOriginBrowserPost(request, url)) {
+      return json({ error: 'Cross-origin requests are not allowed.' }, 403);
+    }
+    const ipHash = await getClientIpHash(request);
+    const rl = await checkIpRateLimit(env.DB, 'push-test', ipHash, 5, 10 * 60 * 1000);
+    if (!rl.allowed) {
+      return json(
+        { error: `Too many test pushes. Try again in ${rl.retryAfterSec}s.` },
+        429,
+        { 'Retry-After': String(rl.retryAfterSec) }
+      );
+    }
     const body = await readJsonBody<{ endpoint?: string }>(request);
     const endpoint = body?.endpoint?.trim();
     if (!endpoint) {

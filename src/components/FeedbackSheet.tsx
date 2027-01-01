@@ -146,7 +146,7 @@ export function FeedbackSheet({
       formData.append('Device', platform.deviceLabel);
       formData.append('PWA_Standalone', platform.isStandalone ? 'Yes' : 'No');
       formData.append('Theme_Preference', theme);
-      formData.append('Page_URL', window.location.href);
+      formData.append('Page_URL', `${window.location.origin}${window.location.pathname}`);
 
       const res = await fetch(WEB3FORMS_ENDPOINT, {
         method: 'POST',
@@ -198,7 +198,7 @@ export function FeedbackSheet({
         <Dialog.Overlay className="ww-overlay fixed inset-0 z-[64] bg-black/55 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="ww-sheet fixed inset-x-0 bottom-0 z-[65] flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
+          className="ww-sheet fixed inset-x-0 bottom-0 z-[65] flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] pb-[env(safe-area-inset-bottom)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border sm:pb-0"
         >
           <ScrollPanel className="max-h-[90dvh] w-full" viewportClassName="max-h-[90dvh]">
             <div className="space-y-5 p-6 pr-8 sm:p-7 sm:pr-9">
@@ -257,7 +257,7 @@ export function FeedbackSheet({
                           key={value}
                           value={value}
                           className={[
-                            'flex h-11 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer outline-none',
+                            'flex h-11 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]',
                             selected
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                               : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',

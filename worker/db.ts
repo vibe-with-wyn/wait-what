@@ -274,22 +274,79 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
 }
 
 export async function getItemsEtagSeed(db: D1Database): Promise<string> {
+  const version = await getSetting(db, 'feed_version');
+  if (version) return version;
+
   const row = await db
     .prepare('SELECT COUNT(*) as total, COALESCE(MAX(updated_at), "") as latest FROM items')
     .first<{ total: number; latest: string }>();
-  return `${row?.total ?? 0}:${row?.latest ?? ''}`;
+  const seed = `${row?.total ?? 0}:${row?.latest ?? ''}`;
+  await setSetting(db, 'feed_version', seed);
+  return seed;
 }
 
 export async function pruneOldData(db: D1Database): Promise<void> {
-  const cutoffIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
-  await Promise.all([
-    db.prepare('DELETE FROM raw_signals WHERE processed = 1 AND fetched_at < ?').bind(cutoffIso).run(),
+  const now = Date.now();
+  const signalCutoffIso = new Date(now - 90 * 24 * 60 * 60 * 1000).toISOString();
+  const itemCutoffIso = new Date(now - 180 * 24 * 60 * 60 * 1000).toISOString();
+  const staleRunCutoffIso = new Date(now - 5 * 60 * 1000).toISOString();
+  const rateLimitCutoffIso = new Date(now - 60 * 60 * 1000).toISOString();
+  const nowIso = new Date(now).toISOString();
+
+  await db.batch([
+    db.prepare('DELETE FROM raw_signals WHERE processed = 1 AND fetched_at < ?').bind(signalCutoffIso),
     db
       .prepare(
-        'DELETE FROM sync_runs WHERE id NOT IN (SELECT id FROM sync_runs ORDER BY started_at DESC LIMIT 50)'
+        "UPDATE sync_runs SET status = 'timed_out', finished_at = ?, note = 'Sync timed out before finishing.' WHERE status = 'running' AND started_at < ?"
       )
-      .run(),
+      .bind(nowIso, staleRunCutoffIso),
+    db.prepare(
+      'DELETE FROM sync_runs WHERE id NOT IN (SELECT id FROM sync_runs ORDER BY started_at DESC LIMIT 50)'
+    ),
+    db
+      .prepare(
+        `DELETE FROM items
+         WHERE is_starter = 0
+           AND (
+             created_at < ?
+             OR id NOT IN (SELECT id FROM items ORDER BY is_starter ASC, created_at DESC LIMIT 1000)
+           )`
+      )
+      .bind(itemCutoffIso),
+    db.prepare("DELETE FROM settings WHERE key LIKE 'rl:%' AND updated_at < ?").bind(rateLimitCutoffIso),
   ]);
+}
+
+export async function checkIpRateLimit(
+  db: D1Database,
+  bucket: string,
+  ipHash: string,
+  maxRequests: number,
+  windowMs: number
+): Promise<{ allowed: boolean; retryAfterSec: number }> {
+  const now = Date.now();
+  const key = `rl:${bucket}:${ipHash}`;
+  const raw = await getSetting(db, key);
+
+  let windowStart = now;
+  let count = 0;
+  if (raw) {
+    const [wsRaw, cntRaw] = raw.split(':');
+    const ws = Number(wsRaw);
+    const cnt = Number(cntRaw);
+    if (Number.isFinite(ws) && Number.isFinite(cnt) && now - ws < windowMs) {
+      windowStart = ws;
+      count = cnt;
+    }
+  }
+
+  if (count >= maxRequests) {
+    const retryAfterSec = Math.max(1, Math.ceil((windowStart + windowMs - now) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+
+  await setSetting(db, key, `${windowStart}:${count + 1}`);
+  return { allowed: true, retryAfterSec: 0 };
 }
 
 export async function tryAcquireSyncLease(db: D1Database, leaseMs = 90 * 1000): Promise<boolean> {
@@ -441,31 +498,28 @@ export async function getItemCounts(
   const savedIds = sanitizeIdList(opts.savedIds);
   const mutedFilter = resolveMutedTopicsFilter(opts.mutedTopics);
 
-  const mutedWhere = mutedFilter.allMuted
-    ? ' AND 0 = 1'
+  const visibleExpr = mutedFilter.allMuted
+    ? '0'
     : mutedFilter.keywords.length > 0
-      ? ` AND NOT EXISTS (SELECT 1 FROM muted_kw WHERE INSTR(${MUTED_HAYSTACK_SQL}, muted_kw.kw) > 0)`
-      : '';
+      ? `CASE WHEN items.id NOT IN (SELECT id FROM known_set) AND NOT EXISTS (SELECT 1 FROM muted_kw WHERE INSTR(${MUTED_HAYSTACK_SQL}, muted_kw.kw) > 0) THEN 1 ELSE 0 END`
+      : 'CASE WHEN items.id NOT IN (SELECT id FROM known_set) THEN 1 ELSE 0 END';
 
+  // Single-pass aggregation over items (replaces 7 separate subqueries)
   const rows = await db
     .prepare(
       `WITH
          known_set AS (SELECT CAST(value AS INTEGER) AS id FROM json_each(?)),
          saved_set AS (SELECT CAST(value AS INTEGER) AS id FROM json_each(?)),
-         muted_kw  AS (SELECT CAST(value AS TEXT) AS kw FROM json_each(?)),
-         visible_new AS (
-           SELECT category
-           FROM items
-           WHERE id NOT IN (SELECT id FROM known_set)${mutedWhere}
-         )
+         muted_kw  AS (SELECT CAST(value AS TEXT) AS kw FROM json_each(?))
        SELECT
-         (SELECT COUNT(*) FROM visible_new) AS all_new,
-         (SELECT COUNT(*) FROM visible_new WHERE category = 'skill') AS skill,
-         (SELECT COUNT(*) FROM visible_new WHERE category = 'technique') AS technique,
-         (SELECT COUNT(*) FROM visible_new WHERE category = 'term') AS term,
-         (SELECT COUNT(*) FROM visible_new WHERE category = 'topic') AS topic,
-         (SELECT COUNT(*) FROM items WHERE id IN (SELECT id FROM saved_set)) AS saved,
-         (SELECT COUNT(*) FROM items WHERE id IN (SELECT id FROM known_set)) AS known`
+         COALESCE(SUM(${visibleExpr}), 0) AS all_new,
+         COALESCE(SUM(CASE WHEN items.category = 'skill' THEN (${visibleExpr}) ELSE 0 END), 0) AS skill,
+         COALESCE(SUM(CASE WHEN items.category = 'technique' THEN (${visibleExpr}) ELSE 0 END), 0) AS technique,
+         COALESCE(SUM(CASE WHEN items.category = 'term' THEN (${visibleExpr}) ELSE 0 END), 0) AS term,
+         COALESCE(SUM(CASE WHEN items.category = 'topic' THEN (${visibleExpr}) ELSE 0 END), 0) AS topic,
+         COALESCE(SUM(CASE WHEN items.id IN (SELECT id FROM saved_set) THEN 1 ELSE 0 END), 0) AS saved,
+         COALESCE(SUM(CASE WHEN items.id IN (SELECT id FROM known_set) THEN 1 ELSE 0 END), 0) AS known
+       FROM items`
     )
     .bind(
       JSON.stringify(knownIds),
@@ -492,11 +546,12 @@ export async function getItemById(db: D1Database, id: number): Promise<FeedItem 
 
 export async function insertFeedItem(db: D1Database, item: NewFeedItemInput): Promise<FeedItem | null> {
   const now = new Date().toISOString();
-  const res = await db
+  const insertedRow = await db
     .prepare(
       `INSERT OR IGNORE INTO items
         (slug, category, title, sharp_json, simple_json, tags_json, sources_json, install_cmd, primary_url, source_platform, engagement_score, is_starter, status, bookmarked, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 0, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 0, ?, ?)
+       RETURNING *`
     )
     .bind(
       item.slug,
@@ -514,11 +569,11 @@ export async function insertFeedItem(db: D1Database, item: NewFeedItemInput): Pr
       now,
       now
     )
-    .run();
+    .first<Record<string, unknown>>();
 
-  if (!res.meta.changes) return null;
-  const insertedId = Number(res.meta.last_row_id);
-  return getItemById(db, insertedId);
+  if (!insertedRow) return null;
+  await setSetting(db, 'feed_version', `${insertedRow.id}:${now}`);
+  return rowToItem(insertedRow);
 }
 
 export async function getExistingTitles(db: D1Database): Promise<string[]> {
@@ -530,33 +585,36 @@ export async function getExistingTitles(db: D1Database): Promise<string[]> {
 
 export async function upsertRawSignals(db: D1Database, signals: RawSignalInput[]): Promise<number> {
   const now = new Date().toISOString();
+  const validSignals = signals.filter((sig) => Boolean(sig.url?.trim() && sig.title?.trim()));
+  if (validSignals.length === 0) return 0;
+
+  const hashes = await Promise.all(
+    validSignals.map((sig) => sha256Hex(sig.url.trim().toLowerCase()))
+  );
+
+  const stmt = db.prepare(
+    `INSERT OR IGNORE INTO raw_signals
+      (url_hash, url, title, snippet, platform, score, published_at, fetched_at, processed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`
+  );
+
+  const batchStatements = validSignals.map((sig, i) =>
+    stmt.bind(
+      hashes[i],
+      sig.url.trim(),
+      sig.title.trim().slice(0, 260),
+      (sig.snippet || '').trim().slice(0, 700),
+      sig.platform || 'Web',
+      Math.round(sig.score ?? 0),
+      sig.publishedAt || now,
+      now
+    )
+  );
+
+  const results = await db.batch(batchStatements);
   let inserted = 0;
-
-  for (const sig of signals) {
-    if (!sig.url || !sig.title) continue;
-    const cleanUrl = sig.url.trim();
-    const cleanTitle = sig.title.trim().slice(0, 260);
-    const hash = await sha256Hex(cleanUrl.toLowerCase());
-
-    const res = await db
-      .prepare(
-        `INSERT OR IGNORE INTO raw_signals
-          (url_hash, url, title, snippet, platform, score, published_at, fetched_at, processed)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`
-      )
-      .bind(
-        hash,
-        cleanUrl,
-        cleanTitle,
-        (sig.snippet || '').trim().slice(0, 700),
-        sig.platform || 'Web',
-        Math.round(sig.score ?? 0),
-        sig.publishedAt || now,
-        now
-      )
-      .run();
-
-    if (res.meta.changes) inserted++;
+  for (const res of results) {
+    if (res.meta?.changes) inserted += Number(res.meta.changes);
   }
   return inserted;
 }
@@ -686,55 +744,94 @@ export async function tryClaimManualSyncSlot(db: D1Database): Promise<{
   };
 }
 
+export async function getSettingsMap(db: D1Database, keys: readonly string[]): Promise<Map<string, string>> {
+  if (keys.length === 0) return new Map();
+  const res = await db
+    .prepare('SELECT key, value FROM settings WHERE key IN (SELECT CAST(value AS TEXT) FROM json_each(?))')
+    .bind(JSON.stringify(keys))
+    .all<{ key: string; value: string }>();
+  const map = new Map<string, string>();
+  for (const row of res.results || []) {
+    map.set(row.key, row.value);
+  }
+  return map;
+}
+
 export async function recordGeminiHealth(
   db: D1Database,
   data: { status: GeminiStatus; message: string; callsMade: number }
 ): Promise<void> {
   const todayPt = getPacificDateKey();
-  const [savedDate, savedCount] = await Promise.all([
-    getSetting(db, 'gemini_calls_date'),
-    getSetting(db, 'gemini_calls_count'),
-  ]);
+  const nowIso = new Date().toISOString();
+  const existing = await getSettingsMap(db, ['gemini_calls_date', 'gemini_calls_count']);
 
+  const savedDate = existing.get('gemini_calls_date') ?? null;
+  const savedCount = existing.get('gemini_calls_count') ?? null;
   const currentCount = savedDate === todayPt ? Number(savedCount || 0) : 0;
   const nextCount = currentCount + Math.max(0, data.callsMade);
 
-  await Promise.all([
-    setSetting(db, 'gemini_status', data.status),
-    setSetting(db, 'gemini_status_message', data.message),
-    setSetting(db, 'gemini_status_at', new Date().toISOString()),
-    setSetting(db, 'gemini_status_date_pt', todayPt),
-    setSetting(db, 'gemini_calls_date', todayPt),
-    setSetting(db, 'gemini_calls_count', String(nextCount)),
+  const upsertStmt = db.prepare(
+    `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  );
+
+  await db.batch([
+    upsertStmt.bind('gemini_status', data.status, nowIso),
+    upsertStmt.bind('gemini_status_message', data.message, nowIso),
+    upsertStmt.bind('gemini_status_at', nowIso, nowIso),
+    upsertStmt.bind('gemini_status_date_pt', todayPt, nowIso),
+    upsertStmt.bind('gemini_calls_date', todayPt, nowIso),
+    upsertStmt.bind('gemini_calls_count', String(nextCount), nowIso),
   ]);
 }
 
 export async function getAppSettings(db: D1Database, env: Env): Promise<AppSettings> {
-  const [
-    topics,
-    lastSyncAt,
-    lastSyncStatus,
-    storedGeminiStatus,
-    storedGeminiMessage,
-    storedGeminiAt,
-    storedStatusDatePt,
-    callsDatePt,
-    callsCountRaw,
-    manualSyncUsage,
-    subCount,
-  ] = await Promise.all([
-    getWatchlistTopics(db),
-    getSetting(db, 'last_sync_at'),
-    getSetting(db, 'last_sync_status'),
-    getSetting(db, 'gemini_status'),
-    getSetting(db, 'gemini_status_message'),
-    getSetting(db, 'gemini_status_at'),
-    getSetting(db, 'gemini_status_date_pt'),
-    getSetting(db, 'gemini_calls_date'),
-    getSetting(db, 'gemini_calls_count'),
-    getManualSyncUsageToday(db),
+  const [settingsMap, subCount] = await Promise.all([
+    getSettingsMap(db, [
+      'watchlist_topics',
+      'last_sync_at',
+      'last_sync_status',
+      'gemini_status',
+      'gemini_status_message',
+      'gemini_status_at',
+      'gemini_status_date_pt',
+      'gemini_calls_date',
+      'gemini_calls_count',
+      'manual_sync_slot',
+      'manual_sync_date',
+      'manual_sync_count',
+    ]),
     db.prepare('SELECT COUNT(*) as total FROM push_subscriptions').first<{ total: number }>(),
   ]);
+
+  const mergedTopics = new Set<string>(DEFAULT_WATCHLIST_TOPICS);
+  const rawTopics = settingsMap.get('watchlist_topics');
+  if (rawTopics) {
+    for (const topic of parseJson<string[]>(rawTopics, [])) {
+      if (typeof topic === 'string' && topic.trim()) mergedTopics.add(topic.trim());
+    }
+  }
+  const topics = Array.from(mergedTopics);
+
+  const lastSyncAt = settingsMap.get('last_sync_at') ?? null;
+  const lastSyncStatus = settingsMap.get('last_sync_status') ?? null;
+  const storedGeminiStatus = settingsMap.get('gemini_status') ?? null;
+  const storedGeminiMessage = settingsMap.get('gemini_status_message') ?? null;
+  const storedGeminiAt = settingsMap.get('gemini_status_at') ?? null;
+  const storedStatusDatePt = settingsMap.get('gemini_status_date_pt') ?? null;
+  const callsDatePt = settingsMap.get('gemini_calls_date') ?? null;
+  const callsCountRaw = settingsMap.get('gemini_calls_count') ?? null;
+
+  const todayLocal = getLocalDateKey();
+  const slot = settingsMap.get('manual_sync_slot');
+  let manualUsed = 0;
+  if (slot && slot.startsWith(`${todayLocal}:`)) {
+    manualUsed = Math.max(0, Number(slot.slice(todayLocal.length + 1) || 0));
+  } else if (!slot) {
+    const savedDate = settingsMap.get('manual_sync_date');
+    const savedCount = settingsMap.get('manual_sync_count');
+    manualUsed = savedDate === todayLocal ? Math.max(0, Number(savedCount || 0)) : 0;
+  }
 
   const hasGeminiKey = Boolean(env.GEMINI_API_KEY?.trim());
   const todayPt = getPacificDateKey();
@@ -758,7 +855,7 @@ export async function getAppSettings(db: D1Database, env: Env): Promise<AppSetti
       geminiStatus = parsed;
     }
   } else if (!hasGeminiKey) {
-    geminiStatusMessage = 'Add GEMINI_API_KEY in .dev.vars or Cloudflare Secrets.';
+    geminiStatusMessage = 'Gemini API key is not configured on the server.';
     geminiStatusAt = null;
   }
 
@@ -773,8 +870,8 @@ export async function getAppSettings(db: D1Database, env: Env): Promise<AppSetti
     geminiStatusMessage,
     geminiStatusAt,
     geminiCallsToday,
-    manualSyncsToday: manualSyncUsage.used,
-    manualSyncLimit: manualSyncUsage.limit,
+    manualSyncsToday: manualUsed,
+    manualSyncLimit: MAX_MANUAL_SYNCS_PER_DAY,
     hasVapidKeys: Boolean(env.VAPID_PUBLIC_KEY?.trim() && env.VAPID_PRIVATE_KEY?.trim()),
     pushDeviceCount: Number(subCount?.total ?? 0),
   };
@@ -797,13 +894,14 @@ export async function savePushSubscription(
     .bind(sub.endpoint, sub.p256dh, sub.auth, sub.deviceLabel || 'Device', now)
     .run();
 
-  // Bound total stored subscriptions to prevent unbounded table growth
+  // Protect proven active devices (last_pushed_at IS NOT NULL) when bounding table size to 500
   await db
     .prepare(
       `DELETE FROM push_subscriptions
        WHERE id NOT IN (
          SELECT id FROM push_subscriptions
-         ORDER BY COALESCE(last_pushed_at, created_at) DESC
+         ORDER BY CASE WHEN last_pushed_at IS NOT NULL THEN 0 ELSE 1 END,
+                  COALESCE(last_pushed_at, created_at) DESC
          LIMIT 500
        )`
     )
@@ -826,7 +924,14 @@ export async function getPushSubscriptionByEndpoint(
 }
 
 export async function listPushSubscriptions(db: D1Database): Promise<PushSubscriptionRow[]> {
-  const res = await db.prepare('SELECT * FROM push_subscriptions ORDER BY created_at DESC').all<PushSubscriptionRow>();
+  // Prioritize proven devices first so unverified flood rows can never starve real subscribers
+  const res = await db
+    .prepare(
+      `SELECT * FROM push_subscriptions
+       ORDER BY CASE WHEN last_pushed_at IS NOT NULL THEN 0 ELSE 1 END,
+                COALESCE(last_pushed_at, created_at) DESC`
+    )
+    .all<PushSubscriptionRow>();
   return res.results || [];
 }
 

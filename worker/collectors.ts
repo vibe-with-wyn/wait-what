@@ -3,21 +3,30 @@ import type { RawSignalInput } from './types';
 
 const FETCH_TIMEOUT_MS = 8500;
 
-async function fetchJsonWithTimeout<T>(url: string, headers: Record<string, string> = {}): Promise<T | null> {
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  sourceLabel: string,
+  headers: Record<string, string> = {}
+): Promise<T | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
     const res = await fetch(url, {
       headers: {
-        'User-Agent': 'WaitWhat-PWA/1.0 (+https://github.com/waitwhat)',
+        'User-Agent': 'WaitWhat-PWA/1.0 (+https://github.com/vibe-with-wyn/wait-what)',
         Accept: 'application/json',
         ...headers,
       },
       signal: controller.signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn(`[collector] ${sourceLabel} HTTP ${res.status}`);
+      return null;
+    }
     return (await res.json()) as T;
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.slice(0, 80) : 'fetch error';
+    console.warn(`[collector] ${sourceLabel} failed: ${msg}`);
     return null;
   } finally {
     clearTimeout(timer);
@@ -50,7 +59,7 @@ async function fetchHackerNews(topics: string[]): Promise<RawSignalInput[]> {
           created_at?: string;
           story_text?: string;
         }>;
-      }>(url);
+      }>(url, `hn:${topic.slice(0, 24)}`);
 
       if (!data?.hits) return;
       for (const hit of data.hits) {
@@ -75,7 +84,7 @@ async function fetchHackerNews(topics: string[]): Promise<RawSignalInput[]> {
   return results;
 }
 
-async function fetchGitHubRepos(topics: string[]): Promise<RawSignalInput[]> {
+async function fetchGitHubRepos(topics: string[], githubToken?: string): Promise<RawSignalInput[]> {
   const sinceDate = thirtyDaysAgoIsoDate();
   const repoQueries = [
     `SKILL.md OR "agent-skills" pushed:>${sinceDate}`,
@@ -85,9 +94,14 @@ async function fetchGitHubRepos(topics: string[]): Promise<RawSignalInput[]> {
     repoQueries.push(`${topics[0]} pushed:>${sinceDate}`);
   }
 
+  const ghHeaders: Record<string, string> = { Accept: 'application/vnd.github+json' };
+  if (githubToken?.trim()) {
+    ghHeaders.Authorization = `Bearer ${githubToken.trim()}`;
+  }
+
   const results: RawSignalInput[] = [];
   await Promise.all(
-    repoQueries.slice(0, 3).map(async (q) => {
+    repoQueries.slice(0, 3).map(async (q, idx) => {
       const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=8`;
       const data = await fetchJsonWithTimeout<{
         items?: Array<{
@@ -99,7 +113,7 @@ async function fetchGitHubRepos(topics: string[]): Promise<RawSignalInput[]> {
           topics?: string[];
           pushed_at?: string;
         }>;
-      }>(url, { Accept: 'application/vnd.github+json' });
+      }>(url, `github:q${idx + 1}`, ghHeaders);
 
       if (!data?.items) return;
       for (const repo of data.items) {
@@ -144,7 +158,7 @@ async function fetchReddit(): Promise<RawSignalInput[]> {
         };
       }>;
     };
-  }>(url);
+  }>(url, 'reddit');
 
   if (!data?.data?.children) return [];
   const results: RawSignalInput[] = [];
@@ -180,7 +194,7 @@ async function fetchBluesky(): Promise<RawSignalInput[]> {
       repostCount?: number;
       replyCount?: number;
     }>;
-  }>(url);
+  }>(url, 'bluesky');
 
   if (!data?.posts) return [];
   const results: RawSignalInput[] = [];
@@ -206,13 +220,16 @@ async function fetchBluesky(): Promise<RawSignalInput[]> {
   return results;
 }
 
-export async function collectLiveSignals(topics: string[]): Promise<RawSignalInput[]> {
+export async function collectLiveSignals(
+  topics: string[],
+  opts: { githubToken?: string } = {}
+): Promise<RawSignalInput[]> {
   // Rotate 4 topics per day so all 12 curated topics stay covered without exceeding free-tier limits
   const activeTopics = pickRotatingTopics(topics, 4);
 
   const [hn, gh, reddit, bsky] = await Promise.all([
     fetchHackerNews(activeTopics),
-    fetchGitHubRepos(activeTopics),
+    fetchGitHubRepos(activeTopics, opts.githubToken),
     fetchReddit(),
     fetchBluesky(),
   ]);

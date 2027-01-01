@@ -9,6 +9,7 @@ export interface Env {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
   INGEST_SECRET?: string;
+  GITHUB_TOKEN?: string;
   DAILY_CRON_LABEL?: string;
 }
 

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import * as Tabs from '@radix-ui/react-tabs';
 import {
   BookmarkSimple,
   BookOpenText,
@@ -97,6 +96,7 @@ export function CategoryTabs({
     });
   }, [measureScroll]);
 
+  // Set up ResizeObserver once (no teardown/recreation when counts change)
   useEffect(() => {
     measureScroll();
     const el = listRef.current;
@@ -110,13 +110,18 @@ export function CategoryTabs({
       window.removeEventListener('resize', scheduleMeasure);
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
-  }, [measureScroll, scheduleMeasure, counts]);
+  }, [measureScroll, scheduleMeasure]);
+
+  // Re-measure scroll overflow when badge digit widths update
+  useEffect(() => {
+    scheduleMeasure();
+  }, [counts, scheduleMeasure]);
 
   // Smoothly keep the active tab visible when selected
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    const activeBtn = el.querySelector<HTMLElement>('[data-state="active"]');
+    const activeBtn = el.querySelector<HTMLElement>('[aria-current="page"]');
     if (!activeBtn) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     activeBtn.scrollIntoView({
@@ -154,35 +159,35 @@ export function CategoryTabs({
   return (
     <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
       <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
-        <Tabs.Root value={activeTab} onValueChange={(v) => onTabChange(v as TabKey)} className="min-w-0 flex-1">
+        <nav aria-label="Feed categories" className="min-w-0 flex-1">
           <div className="relative">
-            {/* Left fade + scroll nudge cue when tabs extend off-screen left */}
             {metrics.canScrollLeft && (
               <div className="pointer-events-none absolute inset-y-0 left-0 z-10 flex items-center bg-gradient-to-r from-[var(--bg-canvas)] via-[var(--bg-canvas)]/92 to-transparent pr-5">
                 <button
                   type="button"
                   onClick={() => nudgeScroll(-1)}
                   aria-label="Scroll categories left"
-                  className="pointer-events-auto flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+                  className="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
                 >
-                  <CaretLeft size={14} weight="bold" aria-hidden="true" />
+                  <CaretLeft size={15} weight="bold" aria-hidden="true" />
                 </button>
               </div>
             )}
 
-            <Tabs.List
+            <div
               ref={listRef}
               onScroll={scheduleMeasure}
-              aria-label="Feed categories"
               className="ww-tabs-scroller flex items-center gap-1 pb-px"
             >
               {TAB_ITEMS.map(({ key, label, icon: Icon }) => {
                 const count = counts[key] ?? 0;
                 const isActive = activeTab === key;
                 return (
-                  <Tabs.Trigger
+                  <button
                     key={key}
-                    value={key}
+                    type="button"
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => onTabChange(key)}
                     className={[
                       'group relative flex h-12 shrink-0 snap-start items-center gap-2 border-b-2 px-3 text-sm font-medium transition-colors cursor-pointer',
                       isActive
@@ -209,27 +214,25 @@ export function CategoryTabs({
                     >
                       {count}
                     </span>
-                  </Tabs.Trigger>
+                  </button>
                 );
               })}
-            </Tabs.List>
+            </div>
 
-            {/* Right fade + scroll nudge cue signaling more categories to the right */}
             {metrics.canScrollRight && (
               <div className="pointer-events-none absolute inset-y-0 right-0 z-10 flex items-center bg-gradient-to-l from-[var(--bg-canvas)] via-[var(--bg-canvas)]/92 to-transparent pl-6">
                 <button
                   type="button"
                   onClick={() => nudgeScroll(1)}
                   aria-label="Scroll categories right"
-                  className="pointer-events-auto flex h-7 w-7 items-center justify-center rounded-md border border-[var(--accent-border)] bg-[var(--bg-surface)] text-[var(--accent)] shadow-sm transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] cursor-pointer"
+                  className="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-md border border-[var(--accent-border)] bg-[var(--bg-surface)] text-[var(--accent)] shadow-sm transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] cursor-pointer"
                 >
-                  <CaretRight size={14} weight="bold" aria-hidden="true" />
+                  <CaretRight size={15} weight="bold" aria-hidden="true" />
                 </button>
               </div>
             )}
           </div>
 
-          {/* Emphasized architectural horizontal scrollbar indicator whenever tabs overflow */}
           {metrics.hasOverflow && (
             <div className="flex items-center gap-2 pb-2 pt-0.5">
               <div
@@ -240,7 +243,7 @@ export function CategoryTabs({
                 className="relative h-1.5 flex-1 cursor-pointer overflow-hidden rounded-[2px] bg-[var(--bg-subtle)]"
               >
                 <div
-                  className="absolute inset-y-0 left-0 rounded-[2px] bg-[var(--accent)] transition-[width,transform] duration-100 ease-out"
+                  className="absolute inset-y-0 left-0 rounded-[2px] bg-[var(--accent)] transition-transform duration-100 ease-out"
                   style={{
                     width: `${metrics.thumbWidthPct}%`,
                     transform: `translateX(${(metrics.thumbOffsetPct / metrics.thumbWidthPct) * 100}%)`,
@@ -252,7 +255,7 @@ export function CategoryTabs({
               )}
             </div>
           )}
-        </Tabs.Root>
+        </nav>
 
         {activeTab !== 'saved' && (
           <HintTooltip

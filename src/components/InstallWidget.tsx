@@ -1,26 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
-import * as Tabs from '@radix-ui/react-tabs';
-import {
-  AndroidLogo,
-  AppleLogo,
-  BookOpenText,
-  Desktop,
-  DownloadSimple,
-  Share,
-  X,
-} from '@phosphor-icons/react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { BookOpenText, DownloadSimple, X } from '@phosphor-icons/react';
 import { useInstallPrompt } from '../lib/installPrompt';
 import type { PlatformInfo } from '../lib/pushClient';
 import { HintTooltip } from './HintTooltip';
-import { ScrollPanel } from './ScrollPanel';
+import type { GuideTab } from './InstallGuideModal';
+
+const InstallGuideModal = lazy(() =>
+  import('./InstallGuideModal').then((m) => ({ default: m.InstallGuideModal }))
+);
 
 interface InstallWidgetProps {
   platform: PlatformInfo;
   onNotify: (msg: string) => void;
 }
-
-type GuideTab = 'android' | 'ios' | 'desktop';
 
 function defaultTabForPlatform(platform: PlatformInfo): GuideTab {
   if (platform.isIos) return 'ios';
@@ -69,9 +61,8 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
       } else if (outcome === 'dismissed') {
         onNotify('Changed your mind. The install button will wait here.');
       } else {
-        // Browser did not provide a native prompt (iOS Safari, Firefox, or suppressed prompt): open manual guide
         setBannerOpen(false);
-        setGuideTab(platform.isIos ? 'ios' : /Android/i.test(navigator.userAgent || '') ? 'android' : 'desktop');
+        setGuideTab(defaultTabForPlatform(platform));
         setGuideOpen(true);
       }
     } finally {
@@ -81,8 +72,10 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
 
   return (
     <>
-      <div ref={containerRef} className="fixed bottom-5 left-5 z-[60] flex flex-col items-start gap-2.5">
-        {/* Floating Install Banner */}
+      <div
+        ref={containerRef}
+        className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] left-5 z-[60] flex flex-col items-start gap-2.5"
+      >
         {bannerOpen && (
           <section
             role="region"
@@ -109,9 +102,9 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
                   type="button"
                   onClick={() => setBannerOpen(false)}
                   aria-label="Close install banner"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
-                  <X size={14} weight="bold" aria-hidden="true" />
+                  <X size={15} weight="bold" aria-hidden="true" />
                 </button>
               </HintTooltip>
             </div>
@@ -130,11 +123,7 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
               >
                 <DownloadSimple size={15} weight="bold" aria-hidden="true" />
                 <span>
-                  {installing
-                    ? 'Opening prompt...'
-                    : canPromptNatively
-                      ? 'Install now'
-                      : 'Install / See steps'}
+                  {installing ? 'Opening prompt...' : canPromptNatively ? 'Install now' : 'Install / See steps'}
                 </span>
               </button>
 
@@ -153,7 +142,6 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
           </section>
         )}
 
-        {/* Small floating WaitWhat icon trigger */}
         <HintTooltip label={bannerOpen ? 'Hide install prompt' : 'Install WaitWhat app'} side="right">
           <button
             type="button"
@@ -176,207 +164,16 @@ export function InstallWidget({ platform, onNotify }: InstallWidgetProps) {
         </HintTooltip>
       </div>
 
-      {/* Fallback Step-by-Step Guide Modal (Humanized, plain English for Android, iOS, Desktop) */}
-      <Dialog.Root open={guideOpen} onOpenChange={setGuideOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="ww-overlay fixed inset-0 z-[70] bg-black/55 backdrop-blur-[2px]" />
-          <Dialog.Content
-            aria-describedby={undefined}
-            className="ww-sheet fixed inset-x-0 bottom-0 z-[75] flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
-          >
-            <ScrollPanel className="max-h-[90dvh] w-full" viewportClassName="max-h-[90dvh]">
-              <div className="space-y-5 p-6 pr-8 sm:p-7 sm:pr-9">
-                <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
-                  <div>
-                    <Dialog.Title className="text-lg font-bold tracking-tight text-[var(--text-primary)]">
-                      How to install WaitWhat
-                    </Dialog.Title>
-                    <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                      Some browsers hide the automatic install prompt. Follow these steps for your device.
-                    </p>
-                  </div>
-                  <Dialog.Close asChild>
-                    <button
-                      type="button"
-                      aria-label="Close install guide"
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <X size={18} weight="bold" aria-hidden="true" />
-                    </button>
-                  </Dialog.Close>
-                </div>
-
-                <Tabs.Root value={guideTab} onValueChange={(v) => setGuideTab(v as GuideTab)}>
-                  <Tabs.List
-                    aria-label="Choose device instructions"
-                    className="grid grid-cols-3 gap-1.5 border-b border-[var(--border-hairline)] pb-3"
-                  >
-                    {(
-                      [
-                        { key: 'android', label: 'Android', icon: AndroidLogo },
-                        { key: 'ios', label: 'iPhone / iPad', icon: AppleLogo },
-                        { key: 'desktop', label: 'Desktop', icon: Desktop },
-                      ] as const
-                    ).map(({ key, label, icon: Icon }) => {
-                      const active = guideTab === key;
-                      return (
-                        <Tabs.Trigger
-                          key={key}
-                          value={key}
-                          className={[
-                            'flex h-10 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-semibold transition-colors cursor-pointer',
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                              : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                          ].join(' ')}
-                        >
-                          <Icon size={15} weight={active ? 'fill' : 'regular'} aria-hidden="true" />
-                          <span className="truncate">{label}</span>
-                        </Tabs.Trigger>
-                      );
-                    })}
-                  </Tabs.List>
-
-                  {/* Android Instructions (Humanized, clear, no AI fluff) */}
-                  <Tabs.Content value="android" className="mt-4 space-y-3">
-                    <ol className="space-y-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          1
-                        </span>
-                        <span>
-                          Open WaitWhat in Chrome, Brave, or Edge. In-app browsers inside Messenger, Instagram, or
-                          Reddit cannot install web apps.
-                        </span>
-                      </li>
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          2
-                        </span>
-                        <span>
-                          Tap the three-dot menu icon in the browser (top right in Chrome and Edge, bottom right in
-                          Brave).
-                        </span>
-                      </li>
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          3
-                        </span>
-                        <span>
-                          Tap <strong>Install app</strong> (or <strong>Add to Home screen</strong> if your browser shows
-                          that label instead), then confirm by tapping <strong>Install</strong>.
-                        </span>
-                      </li>
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          4
-                        </span>
-                        <span>
-                          Open WaitWhat from your home screen or app drawer, open Settings, and turn on Push
-                          notifications.
-                        </span>
-                      </li>
-                    </ol>
-                  </Tabs.Content>
-
-                  {/* iOS Instructions (Humanized, clear, no AI fluff) */}
-                  <Tabs.Content value="ios" className="mt-4 space-y-3">
-                    <ol className="space-y-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          1
-                        </span>
-                        <span>
-                          Open WaitWhat in <strong>Safari</strong>. On iPhone and iPad, Safari is required to install a
-                          web app with working push notifications.
-                        </span>
-                      </li>
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          2
-                        </span>
-                        <span>
-                          Tap the <Share size={14} className="inline align-text-bottom text-[var(--accent)]" aria-hidden="true" />{' '}
-                          <strong>Share</strong> button (the square with an upward arrow) in the bottom toolbar.
-                        </span>
-                      </li>
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          3
-                        </span>
-                        <span>
-                          Scroll down the share sheet, tap <strong>Add to Home Screen</strong>, then tap{' '}
-                          <strong>Add</strong> in the top right.
-                        </span>
-                      </li>
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          4
-                        </span>
-                        <span>
-                          Close Safari and open WaitWhat from the new Home Screen icon, open Settings, and switch Push
-                          notifications on.
-                        </span>
-                      </li>
-                    </ol>
-                  </Tabs.Content>
-
-                  {/* Desktop Instructions (Humanized, clear) */}
-                  <Tabs.Content value="desktop" className="mt-4 space-y-3">
-                    <ol className="space-y-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          1
-                        </span>
-                        <span>
-                          Check the right side of the address bar for the small monitor-and-arrow{' '}
-                          <strong>Install</strong> icon and click it.
-                        </span>
-                      </li>
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          2
-                        </span>
-                        <span>
-                          If that icon is missing, open the browser menu in the top right and select{' '}
-                          <strong>Cast, save, and share -&gt; Install page as app</strong> (Chrome) or{' '}
-                          <strong>Apps -&gt; Install this site as an app</strong> (Edge and Brave).
-                        </span>
-                      </li>
-                      <li className="flex gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-soft)] font-mono text-xs font-semibold text-[var(--accent)]">
-                          3
-                        </span>
-                        <span>
-                          If you use Brave and push alerts fail after installing, open{' '}
-                          <code className="font-mono text-xs">brave://settings/privacy</code>, turn on{' '}
-                          <strong>Use Google services for push messaging</strong>, and restart Brave.
-                        </span>
-                      </li>
-                    </ol>
-                  </Tabs.Content>
-                </Tabs.Root>
-
-                <p className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  Why did the automatic button open this guide instead? Browsers hide the one-click install popup on
-                  iOS Safari, Firefox, private windows, or right after you dismiss an earlier install prompt.
-                </p>
-
-                <div className="flex justify-end border-t border-[var(--border-hairline)] pt-4">
-                  <Dialog.Close asChild>
-                    <button
-                      type="button"
-                      className="flex h-10 items-center rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] cursor-pointer"
-                    >
-                      Got it
-                    </button>
-                  </Dialog.Close>
-                </div>
-              </div>
-            </ScrollPanel>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <Suspense fallback={null}>
+        {guideOpen && (
+          <InstallGuideModal
+            open={guideOpen}
+            onOpenChange={setGuideOpen}
+            guideTab={guideTab}
+            onGuideTabChange={setGuideTab}
+          />
+        )}
+      </Suspense>
     </>
   );
 }
