@@ -22,6 +22,9 @@ import { SplashLoader } from './components/SplashLoader';
 import { ToastStack, type ToastMessage } from './components/ToastStack';
 import { TopBar } from './components/TopBar';
 import { useTheme } from './hooks/useTheme';
+
+declare const __WW_APP_VERSION__: string;
+const APP_VERSION = typeof __WW_APP_VERSION__ !== 'undefined' ? __WW_APP_VERSION__ : '1.0.1';
 import { api, invalidateFeedCache, type ItemsQueryParams } from './lib/api';
 import { preloadWaitWhat } from './lib/preload';
 import {
@@ -938,7 +941,7 @@ export function App() {
 
           <footer className="mx-auto mt-6 w-full max-w-4xl px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-6">
             <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 border-t border-[var(--border-hairline)] px-12 pt-3.5 text-center font-mono text-[11px] text-[var(--text-muted)]">
-              <span>End of the radar · Daily auto-sync {settings?.dailyCronLabel || '08:30 AM (UTC+8)'}</span>
+              <span>v{APP_VERSION} · End of the radar · Daily auto-sync {settings?.dailyCronLabel || '08:30 AM (UTC+8)'}</span>
               <span aria-hidden="true">·</span>
               <button
                 type="button"

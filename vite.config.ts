@@ -4,9 +4,13 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
+  version?: string;
+};
+const APP_VERSION = pkg.version || '1.0.0';
 const BUILD_ID = Date.now().toString(36);
 
-function stampPwaBuildArtifacts(buildId: string): Plugin {
+function stampPwaBuildArtifacts(buildId: string, version: string): Plugin {
   return {
     name: 'waitwhat-pwa-build-stamp',
     closeBundle() {
@@ -21,7 +25,7 @@ function stampPwaBuildArtifacts(buildId: string): Plugin {
       const versionPath = path.join(outDir, 'version.json');
       fs.writeFileSync(
         versionPath,
-        JSON.stringify({ buildId, builtAt: new Date().toISOString() }),
+        JSON.stringify({ version, buildId, builtAt: new Date().toISOString() }),
         'utf8'
       );
     },
@@ -31,8 +35,9 @@ function stampPwaBuildArtifacts(buildId: string): Plugin {
 export default defineConfig({
   define: {
     __WW_APP_BUILD_ID__: JSON.stringify(BUILD_ID),
+    __WW_APP_VERSION__: JSON.stringify(APP_VERSION),
   },
-  plugins: [react(), tailwindcss(), stampPwaBuildArtifacts(BUILD_ID)],
+  plugins: [react(), tailwindcss(), stampPwaBuildArtifacts(BUILD_ID, APP_VERSION)],
   build: {
     outDir: 'dist/client',
     emptyOutDir: true,
